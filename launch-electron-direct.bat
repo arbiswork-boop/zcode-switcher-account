@@ -15,7 +15,7 @@ set "ELECTRON_RUN_AS_NODE="
 if not exist "node_modules\electron\dist\electron.exe" (
   echo [ERROR] electron.exe not found:
   echo   %CD%\node_modules\electron\dist\electron.exe
-  echo Run "Æô¶¯×ÀÃæ°æ.bat" first to install dependencies.
+  echo Run "launch-desktop.bat" first to install dependencies.
   pause
   exit /b 1
 )
