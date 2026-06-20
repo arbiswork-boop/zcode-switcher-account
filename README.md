@@ -224,6 +224,35 @@ A: 把 `accounts/` 整个目录拷过去即可（前提是新机器也装了 ZCo
 - Требуется Node.js ≥ 18. CLI — **без зависимостей** (без `npm install`).
 - Десктоп (Linux): см. `desktop/` (`npm install` внутри `desktop/`, затем `npm run build` и `npm start`). На Windows — двойной клик по `启动桌面版.bat`.
 
+#### Если `npm run desktop` падает с «Electron failed to install correctly»
+
+Симптом: при запуске `npm run desktop` ошибка `Electron failed to install correctly, please delete node_modules/electron and try installing again`. Причина — **postinstall-скрипт Electron не отработал**, и бинарник `desktop/node_modules/electron/dist/electron` не скачан/не распакован. Чаще всего это npm 11+ с новой моделью `allow-scripts`, которая по умолчанию блокирует postinstall.
+
+Восстановление (один раз):
+
+```sh
+cd desktop
+# 1) убедиться, что postinstall разрешён (desktop/.npmrc уже содержит ignore-scripts=false)
+# 2) на npm 11+ одобрить скрипт electron явно:
+npm approve-scripts electron          # если спросит — подтверждаем
+# 3) запустить установщик electron вручную (скачает + распакует бинарник):
+node node_modules/electron/install.js
+# проверка:
+cat node_modules/electron/path.txt    # должно быть: electron
+node_modules/electron/dist/electron --version   # напр. v33.4.11
+```
+
+Если `node_modules/electron/dist/` осталась пустой после `install.js` (extract-zip иногда обрывается), распакуйте архив из кэша вручную:
+
+```sh
+rm -rf node_modules/electron/dist
+unzip -o ~/.cache/electron/*/electron-v*-linux-x64.zip -d node_modules/electron/dist
+echo -n "electron" > node_modules/electron/path.txt   # path.txt ДОЛЖЕН содержать только слово electron
+node_modules/electron/dist/electron --version
+```
+
+Важно: `desktop/node_modules/electron/path.txt` должен содержать **только `electron`** (имя бинарника относительно `dist/`), без пути/переноса строки — иначе путь удваивается и `spawn ... ENOENT`.
+
 ### Команды CLI
 
 ```sh
