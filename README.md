@@ -253,6 +253,13 @@ node_modules/electron/dist/electron --version
 
 Важно: `desktop/node_modules/electron/path.txt` должен содержать **только `electron`** (имя бинарника относительно `dist/`), без пути/переноса строки — иначе путь удваивается и `spawn ... ENOENT`.
 
+#### Шум в stderr при запуске (не ошибки)
+
+При запуске `npm run desktop` в терминал может сыпаться много предупреждений. Это **не влияет на работу** приложения:
+
+- **`Fontconfig warning: .../48-guessfamily.conf ... invalid attribute/constant`** — системные конфиги fontconfig на Arch/CachyOS с синтаксическими ошибками. Лечится только правкой `/etc/fonts/conf.d/` (системное, вне проекта); визуально шрифты работают нормально.
+- GPU-ошибки вида `gbm_pixmap_wayland` / `intel: execbuf ioctl ENOMEM` / `GPU process exited exit_code=134` — **уже подавлены** через `app.disableHardwareAcceleration()` в `desktop/main.js` (на Intel/i915 + Wayland GPU-процесс Electron циклически падал; рендеринг переведён в software-режим, визуально идентично).
+
 ### Команды CLI
 
 ```sh

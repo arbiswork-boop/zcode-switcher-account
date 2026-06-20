@@ -345,6 +345,11 @@ ipcMain.handle('account:rollback', async () =>
 );
 
 // ===== Жизненный цикл =====
+// Отключаем GPU-акселерацию: приложение — простая CSS-разметка, GPU не нужно,
+// а на Linux/Wayland + Intel (i915) GPU-процесс Electron циклически падает
+// (gbm_pixmap_wayland / "intel: execbuf ioctl ENOMEM" / exit_code=134),
+// засоряя stderr. Без GPU рендеринг идёт в software-режиме, визуально идентично.
+app.disableHardwareAcceleration();
 app.whenReady().then(() => {
   logInfo(`main start (electron ${process.versions.electron}, chrome ${process.versions.chrome})`);
   logInfo('backend modules loaded: manager, switcher');
