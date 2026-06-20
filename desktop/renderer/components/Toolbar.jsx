@@ -2,16 +2,16 @@ import React, { useEffect, useRef } from 'react';
 import { Search, X } from 'lucide-react';
 
 /**
- * 账号列表上方工具栏：搜索 + 多组筛选 + 结果计数
+ * Панель инструментов над списком аккаунтов: поиск + несколько групп фильтров + счётчик результатов
  *
  * props:
- *   search         string          当前搜索词
+ *   search         string          текущий поисковый запрос
  *   onSearch       (v)=>void
- *   filters        {scope, health, quota}   各为 'all' | ...
+ *   filters        {scope, health, quota}   каждое 'all' | ...
  *   onFilter       (key, value)=>void
- *   total          number          未过滤前的账号总数
- *   shown          number          过滤后显示的账号数
- *   onClearFilters ()=>void        清空搜索 + 所有筛选
+ *   total          number          общее число аккаунтов до фильтрации
+ *   shown          number          число показанных аккаунтов после фильтрации
+ *   onClearFilters ()=>void        очистить поиск + все фильтры
  */
 export default function Toolbar({
   search,
@@ -24,7 +24,7 @@ export default function Toolbar({
 }) {
   const inputRef = useRef(null);
 
-  // 输入框聚焦时按 / 可快速定位（可选的小快捷键）
+  // Когда поле не в фокусе, нажатие «/» быстро его активирует (необязательное удобство)
   useEffect(() => {
     const onKey = (e) => {
       if (e.key === '/' && document.activeElement !== inputRef.current) {
@@ -45,7 +45,7 @@ export default function Toolbar({
     (filters.quota && filters.quota !== 'all');
 
   return (
-    <section className="toolbar" aria-label="搜索与筛选">
+    <section className="toolbar" aria-label="Поиск и фильтрация">
       <div className="toolbar-top">
         <div className="search-box">
           <Search size={15} className="search-icon" />
@@ -53,53 +53,53 @@ export default function Toolbar({
             ref={inputRef}
             type="text"
             className="search-input"
-            placeholder="搜索名称 / 邮箱 / 提供方"
+            placeholder="Поиск по названию / почте / provider"
             value={search}
             onChange={(e) => onSearch(e.target.value)}
-            aria-label="搜索账号"
+            aria-label="Поиск аккаунтов"
           />
           {search ? (
             <button
               className="search-clear"
               onClick={() => onSearch('')}
-              title="清空搜索"
-              aria-label="清空搜索"
+              title="Очистить поиск"
+              aria-label="Очистить поиск"
             >
               <X size={14} />
             </button>
           ) : null}
         </div>
         <div className="results-count" aria-live="polite">
-          {hasFilters ? `匹配 ${shown} / ${total} 个账号` : `共 ${total} 个账号`}
+          {hasFilters ? `Найдено ${shown} из ${total} аккаунтов` : `Всего аккаунтов: ${total}`}
         </div>
       </div>
 
       <div className="toolbar-filters">
         <FilterGroup
-          label="健康"
+          label="Состояние"
           value={filters.health || 'all'}
           onChange={(v) => onFilter('health', v)}
           options={[
-            { value: 'all', label: '全部' },
-            { value: 'healthy', label: '健康' },
-            { value: 'warning', label: '注意' },
-            { value: 'error', label: '异常' },
+            { value: 'all', label: 'Все' },
+            { value: 'healthy', label: 'Здоров' },
+            { value: 'warning', label: 'Внимание' },
+            { value: 'error', label: 'Ошибка' },
           ]}
         />
         <FilterGroup
-          label="额度"
+          label="Квота"
           value={filters.quota || 'all'}
           onChange={(v) => onFilter('quota', v)}
           options={[
-            { value: 'all', label: '全部' },
-            { value: 'available', label: '可查' },
-            { value: 'unavailable', label: '不可查' },
+            { value: 'all', label: 'Все' },
+            { value: 'available', label: 'Доступна' },
+            { value: 'unavailable', label: 'Недоступна' },
           ]}
         />
         {hasFilters ? (
-          <button className="filter-clear" onClick={onClearFilters} aria-label="清空搜索与筛选条件">
+          <button className="filter-clear" onClick={onClearFilters} aria-label="Очистить поиск и фильтры">
             <X size={13} />
-            清空筛选
+            Очистить фильтры
           </button>
         ) : null}
       </div>

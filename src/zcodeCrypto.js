@@ -1,15 +1,16 @@
 'use strict';
 /**
- * ZCode credentials enc:v1 加解密
+ * Шифрование/расшифровка credentials ZCode в формате enc:v1
  *
- * 逆向 ZCode app.asar 后确认：
- *   - 算法：aes-256-gcm
- *   - 格式：enc:v1:<nonce_base64url>.<authTag_base64url>.<cipherText_base64url>
- *   - key：sha256(secret)
- *   - secret：优先 process.env.ZCODE_CREDENTIAL_SECRET，否则
+ * Подтверждено реверсом ZCode app.asar:
+ *   - алгоритм: aes-256-gcm
+ *   - формат: enc:v1:<nonce_base64url>.<authTag_base64url>.<cipherText_base64url>
+ *   - ключ: sha256(secret)
+ *   - secret: приоритет у process.env.ZCODE_CREDENTIAL_SECRET, иначе
  *     `zcode-credential-fallback:${platform}:${homedir}:${username}`
  *
- * 这使工具能在当前 Windows 用户环境中读取/写入 credentials.json 的加密字段。
+ * Это позволяет инструменту читать/писать зашифрованные поля credentials.json
+ * в окружении текущего пользователя Windows.
  */
 const crypto = require('crypto');
 const os = require('os');
@@ -46,7 +47,7 @@ function decrypt(value, secret = defaultCredentialSecret()) {
   if (!isEncrypted(value)) return value;
   const body = value.slice(PREFIX.length);
   const parts = body.split('.');
-  if (parts.length !== 3) throw new Error('enc:v1 格式不正确');
+  if (parts.length !== 3) throw new Error('Неверный формат enc:v1');
 
   const [noncePart, tagPart, cipherPart] = parts;
   const nonce = b64urlToBuffer(noncePart);

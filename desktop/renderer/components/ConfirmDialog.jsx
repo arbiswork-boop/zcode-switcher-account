@@ -2,9 +2,10 @@ import React, { useEffect, useRef } from 'react';
 import { AlertTriangle } from 'lucide-react';
 
 /**
- * 通用二次确认弹窗
- * - Esc 取消，Enter（非危险操作时）确认
- * - 打开时聚焦「取消」避免误触；危险操作聚焦「取消」更安全
+ * Универсальный диалог подтверждения
+ * - Esc отменяет, Enter подтверждает (для не опасных действий)
+ * - При открытии фокус на «Отмена», чтобы исключить случайное нажатие;
+ *   для опасных действий фокус на «Отмена» безопаснее
  */
 export default function ConfirmDialog({ title, desc, detail, danger, confirmText, cancelText, onCancel, onOk, wide }) {
   const cancelRef = useRef(null);
@@ -29,7 +30,7 @@ export default function ConfirmDialog({ title, desc, detail, danger, confirmText
         {detail ? <div className="confirm-detail">{detail}</div> : null}
         <div className="modal-actions">
           <button className="btn" ref={cancelRef} onClick={onCancel}>
-            {cancelText || '取消'}
+            {cancelText || 'Отмена'}
           </button>
           <button
             className={danger ? 'btn' : 'btn btn-primary'}
@@ -40,7 +41,7 @@ export default function ConfirmDialog({ title, desc, detail, danger, confirmText
                 : undefined
             }
           >
-            {confirmText || '确定'}
+            {confirmText || 'ОК'}
           </button>
         </div>
       </div>

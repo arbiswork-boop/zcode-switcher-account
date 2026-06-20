@@ -1,11 +1,12 @@
 'use strict';
 /**
- * 切换核心：进程检测 / 备份当前 / 替换登录态 / 回滚（跨平台：Windows + Linux）
+ * Ядро переключения: обнаружение процесса / резервное копирование / замена логина / откат (кроссплатформенно: Windows + Linux)
  *
- * 安全策略：
- *   1. 切换前必须关闭 ZCode（运行中改 credentials.json/config.json 不可靠，且客户端会回写）
- *   2. 替换前先把当前两份文件备份到 .last（用于一键回滚）
- *   3. 原子写：先写 .tmp 再 rename，避免半写状态损坏登录态
+ * Стратегия безопасности:
+ *   1. Перед переключением ZCode необходимо закрыть (менять credentials.json/config.json
+ *      на работающем клиенте ненадёжно — клиент сам перезаписывает файлы)
+ *   2. Перед заменой текущие копии файлов бэкапятся в .last (для отката в один шаг)
+ *   3. Атомарная запись: пишем в .tmp, затем делаем rename (исключает «полу-записанный» логин)
  */
 const fs = require('fs');
 const path = require('path');
@@ -14,30 +15,30 @@ const { CREDENTIALS_FILE, CONFIG_FILE, findZCodeExe, findZCodeLaunch } = require
 
 const IS_WIN = process.platform === 'win32';
 
-const BACKUP_DIR = path.join(__dirname, '..', '.last'); // 上次切换前的登录态（回滚用）
+const BACKUP_DIR = path.join(__dirname, '..', '.last'); // логин до последнего переключения (для отката)
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /**
- * Windows: ZCode 主进程的 IMAGENAME（tasklist 用）
+ * Windows: имя образа главного процесса ZCode (для tasklist)
  */
 const WIN_IMAGENAME = 'ZCode.exe';
 
-/** 把字符串转义为 pgrep -f 的固定字符串正则（消除正则元字符干扰） */
+/** Экранирует строку в фиксированное регулярное выражение для pgrep -f (убирает спецсимволы) */
 function escapeRegex(s) {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
 // ============================================================================
-// 进程检测（跨平台）
+// Обнаружение процесса (кроссплатформенно)
 // ============================================================================
 
 /**
- * 检测 ZCode 是否在运行
+ * Проверяет, запущен ли ZCode
  *
  * Windows: tasklist /FI IMAGENAME eq ZCode.exe
- * Linux:   精确 comm == ZCode，或命令行含 AppImage 路径；
- *          不用宽泛的 grep 'zcode'（会误匹配 zcode-cli、zcode-host、本工具）
+ * Linux:   точное совпадение comm == ZCode, либо командная строка содержит путь AppImage;
+ *          не используем широкий grep 'zcode' (он ошибочно матчил бы zcode-cli, zcode-host, этот инструмент)
  */
 function isZCodeRunning() {
   if (IS_WIN) {
@@ -54,13 +55,13 @@ function isZCodeRunning() {
 
   // Linux
   try {
-    // 1) 精确 comm == ZCode
+    // 1) Точное совпадение comm == ZCode
     try {
       execSync('pgrep -x ZCode', { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
       return true;
     } catch (_) {}
 
-    // 2) AppImage 文件路径出现在命令行里
+    // 2) Путь к файлу AppImage присутствует в командной строке
     const launch = findZCodeLaunch();
     if (launch && launch.cmd) {
       const pat = escapeRegex(launch.cmd);
@@ -76,14 +77,14 @@ function isZCodeRunning() {
 }
 
 /**
- * Linux：收集 ZCode 主进程 PID（comm==ZCode + 命令行含 AppImage 路径），去重。
- * 不收集 zcode-cli / zcode-host / crashpad 等子进程（它们会随主进程退出）。
+ * Linux: собирает PID главного процесса ZCode (comm==ZCode + командная строка содержит путь AppImage), с дедупликацией.
+ * Не собирает дочерние процессы zcode-cli / zcode-host / crashpad (они завершаются вместе с главным процессом).
  * @returns {number[]}
  */
 function collectZCodePids() {
   const pidSet = new Set();
 
-  // 1) 精确 comm == ZCode
+  // 1) Точное совпадение comm == ZCode
   try {
     const out = execSync('pgrep -x ZCode', { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
     for (const line of out.split(/\r?\n/)) {
@@ -92,7 +93,7 @@ function collectZCodePids() {
     }
   } catch (_) {}
 
-  // 2) AppImage 文件路径在命令行里的进程（真正的 Electron 主进程入口）
+  // 2) Процессы, в командной строке которых есть путь к AppImage (настоящая точка входа главного процесса Electron)
   const launch = findZCodeLaunch();
   if (launch && launch.cmd) {
     try {
@@ -109,11 +110,12 @@ function collectZCodePids() {
 }
 
 /**
- * 关闭 ZCode（所有进程）。等待最多 waitMs。
+ * Закрывает ZCode (все процессы). Ждёт максимум waitMs.
  *
  * Windows: taskkill /F /IM ZCode.exe
- * Linux:   先 SIGTERM，等待优雅退出；超时未退再 SIGKILL。
- *          只针对 ZCode 主进程（comm==ZCode / AppImage 路径），不杀宽泛的 'zcode' grep。
+ * Linux:   сначала SIGTERM, ждём корректного выхода; если по таймауту не вышел — SIGKILL.
+ *          Действует только на главный процесс ZCode (comm==ZCode / путь AppImage),
+ *          не «убивает» широкий поиск по 'zcode'.
  */
 async function killZCode({ waitMs = 8000 } = {}) {
   if (!isZCodeRunning()) return true;
@@ -122,7 +124,7 @@ async function killZCode({ waitMs = 8000 } = {}) {
     try {
       execSync('taskkill /F /IM ' + WIN_IMAGENAME, { encoding: 'utf8', windowsHide: true, stdio: 'ignore' });
     } catch (_) {
-      // 即使 taskkill 失败也继续等
+      // Даже если taskkill завершился с ошибкой — продолжаем ждать
     }
     const deadline = Date.now() + waitMs;
     while (Date.now() < deadline) {
@@ -132,11 +134,11 @@ async function killZCode({ waitMs = 8000 } = {}) {
     return !isZCodeRunning();
   }
 
-  // Linux：收集目标 PID，逐一发信号
+  // Linux: собираем целевые PID и посылаем сигналы каждому
   const pids = collectZCodePids();
   if (!pids.length) return !isZCodeRunning();
 
-  // SIGTERM 优雅退出
+  // SIGTERM — корректный выход
   for (const pid of pids) {
     try { process.kill(pid, 'SIGTERM'); } catch (_) {}
   }
@@ -145,7 +147,7 @@ async function killZCode({ waitMs = 8000 } = {}) {
     if (!isZCodeRunning()) return true;
     await sleep(400);
   }
-  // 仍未退出 → SIGKILL
+  // Всё ещё не вышел → SIGKILL
   for (const pid of collectZCodePids()) {
     try { process.kill(pid, 'SIGKILL'); } catch (_) {}
   }
@@ -154,21 +156,21 @@ async function killZCode({ waitMs = 8000 } = {}) {
 }
 
 /**
- * 启动 ZCode
+ * Запускает ZCode
  *
- * Windows: 直接 exec exe，detached
- * Linux:   用检测到的 AppImage/可执行文件 + 参数，spawn detached，不阻塞；
- *          DISPLAY/WAYLAND 由调用环境继承。
+ * Windows: напрямую exec exe, detached
+ * Linux:   использует обнаруженный AppImage/исполняемый файл + аргументы, spawn detached, не блокирует;
+ *          DISPLAY/WAYLAND наследуются от окружения вызывающей стороны.
  */
 function launchZCode() {
   if (IS_WIN) {
     const exe = findZCodeExe();
-    if (!exe) throw new Error('找不到 ZCode.exe，请确认安装路径（paths.js 里 ZCODE_EXE_CANDIDATES_WIN），或设置 ZCODE_BIN');
+    if (!exe) throw new Error('ZCode.exe не найден — проверьте путь установки (ZCODE_EXE_CANDIDATES_WIN в paths.js) или задайте ZCODE_BIN');
     try {
       exec('"' + exe + '"', { windowsHide: false, detached: true, stdio: 'ignore' }).unref();
       return true;
     } catch (e) {
-      throw new Error('启动 ZCode 失败: ' + e.message);
+      throw new Error('Не удалось запустить ZCode: ' + e.message);
     }
   }
 
@@ -176,10 +178,10 @@ function launchZCode() {
   const launch = findZCodeLaunch();
   if (!launch || !launch.cmd) {
     throw new Error(
-      '找不到 ZCode 可执行文件。请：\n' +
-      '  1) 设置环境变量 ZCODE_BIN 指向 AppImage，或\n' +
-      '  2) 确保 ~/.local/opt/zcode/*.AppImage 或 ~/.local/share/applications/zcode.desktop 存在。\n' +
-      '可改用 `use <id> --no-restart` 切换后手动启动 ZCode。'
+      'Исполняемый файл ZCode не найден. Сделайте одно из:\n' +
+      '  1) задайте переменную окружения ZCODE_BIN, указывающую на AppImage, или\n' +
+      '  2) убедитесь, что существует ~/.local/opt/zcode/*.AppImage или ~/.local/share/applications/zcode.desktop.\n' +
+      'Либо переключитесь через `use <id> --no-restart` и запустите ZCode вручную.'
     );
   }
   const { spawn } = require('child_process');
@@ -192,11 +194,11 @@ function launchZCode() {
     child.unref();
     return true;
   } catch (e) {
-    throw new Error('启动 ZCode 失败: ' + e.message);
+    throw new Error('Не удалось запустить ZCode: ' + e.message);
   }
 }
 
-/** 读取一份登录态（两个文件内容） */
+/** Читает один логин (содержимое двух файлов) */
 function readSnapshot() {
   return {
     credentials: fs.readFileSync(CREDENTIALS_FILE, 'utf8'),
@@ -204,7 +206,7 @@ function readSnapshot() {
   };
 }
 
-/** 原子写入一份登录态：先 .tmp 再 rename */
+/** Атомарно записывает логин: сначала .tmp, затем rename */
 function writeSnapshot(snap) {
   atomicWrite(CREDENTIALS_FILE, snap.credentials);
   atomicWrite(CONFIG_FILE, snap.config);
@@ -213,76 +215,76 @@ function writeSnapshot(snap) {
 function atomicWrite(filePath, content) {
   const tmp = filePath + '.zcas.tmp';
   fs.writeFileSync(tmp, content, 'utf8');
-  // rename 原子（同盘）
+  // rename атомарен (в пределах одного диска)
   fs.renameSync(tmp, filePath);
 }
 
 /**
- * 切换到指定账号快照
+ * Переключается на указанный снимок аккаунта
  * @param {{credentials:string, config:string}} target
  * @param {{restart?:boolean, force?:boolean}} opts
- *   - restart: 切换后自动重启 ZCode（默认 true）
- *   - force:   即使 ZCode 在运行也强制 kill（默认 true，否则切换不可靠）
+ *   - restart: после переключения автоматически перезапустить ZCode (по умолчанию true)
+ *   - force:   даже если ZCode запущен — принудительно завершить (по умолчанию true, иначе переключение ненадёжно)
  */
 async function switchTo(target, opts = {}) {
   const { restart = true, force = true } = opts;
 
   if (!target || !target.credentials || !target.config) {
-    throw new Error('目标账号快照不完整');
+    throw new Error('Снимок целевого аккаунта неполон');
   }
 
   const running = isZCodeRunning();
   if (running && !force) {
-    throw new Error('ZCode 正在运行，请先关闭，或使用 --force 强制切换');
+    throw new Error('ZCode запущен — сначала закройте его, либо используйте --force');
   }
 
-  // 1. 关闭 ZCode
+  // 1. Закрываем ZCode
   if (running) {
     const ok = await killZCode();
-    if (!ok) throw new Error('关闭 ZCode 超时，已取消切换（避免登录态损坏）');
+    if (!ok) throw new Error('Таймаут закрытия ZCode — переключение отменено (чтобы не повредить логин)');
   }
 
-  // 2. 备份当前登录态到 .last（用于回滚）
+  // 2. Бэкапим текущий логин в .last (для отката)
   try {
     if (!fs.existsSync(BACKUP_DIR)) fs.mkdirSync(BACKUP_DIR, { recursive: true });
     fs.writeFileSync(path.join(BACKUP_DIR, 'credentials.json'), fs.readFileSync(CREDENTIALS_FILE, 'utf8'), 'utf8');
     fs.writeFileSync(path.join(BACKUP_DIR, 'config.json'), fs.readFileSync(CONFIG_FILE, 'utf8'), 'utf8');
   } catch (e) {
-    throw new Error('备份当前登录态失败: ' + e.message);
+    throw new Error('Не удалось сохранить резервную копию логина: ' + e.message);
   }
 
-  // 3. 原子替换
+  // 3. Атомарная замена
   try {
     writeSnapshot(target);
   } catch (e) {
-    // 替换失败：尝试用刚备份的 .last 恢复
+    // Замена не удалась: пытаемся восстановить из только что созданного .last
     try { restoreLast(); } catch (_) {}
-    throw new Error('写入登录态失败，已自动回滚: ' + e.message);
+    throw new Error('Не удалось записать логин — выполнен автоматический откат: ' + e.message);
   }
 
-  // 4. 重启
+  // 4. Перезапуск
   let launched = false;
   if (restart) {
     try { launchZCode(); launched = true; } catch (e) {
-      console.warn('⚠ 启动 ZCode 失败（登录态已切换）: ' + e.message);
+      console.warn('⚠ Не удалось запустить ZCode (логин уже переключён): ' + e.message);
     }
   }
 
   return { restarted: launched, wasRunning: running };
 }
 
-/** 回滚到 .last（切换前的登录态） */
+/** Откат к .last (логин до переключения) */
 async function rollback(opts = {}) {
   const { restart = true, force = true } = opts;
   if (!fs.existsSync(path.join(BACKUP_DIR, 'credentials.json'))) {
-    throw new Error('没有可回滚的备份（.last 不存在）');
+    throw new Error('Нет резервной копии для отката (.last не существует)');
   }
   if (isZCodeRunning() && !force) {
-    throw new Error('ZCode 正在运行，请先关闭，或使用 --force');
+    throw new Error('ZCode запущен — сначала закройте его, либо используйте --force');
   }
   if (isZCodeRunning()) {
     const ok = await killZCode();
-    if (!ok) throw new Error('关闭 ZCode 超时');
+    if (!ok) throw new Error('Таймаут закрытия ZCode');
   }
   restoreLast();
   let launched = false;
@@ -297,7 +299,7 @@ function restoreLast() {
   atomicWrite(CONFIG_FILE, g);
 }
 
-/** 是否存在可回滚的 .last 备份 */
+/** Существует ли резервная копия .last для отката */
 function hasLastBackup() {
   return fs.existsSync(path.join(BACKUP_DIR, 'credentials.json')) &&
          fs.existsSync(path.join(BACKUP_DIR, 'config.json'));

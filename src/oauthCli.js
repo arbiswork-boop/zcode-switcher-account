@@ -1,21 +1,22 @@
 'use strict';
 /**
- * ZCode CLI OAuth 登录流程（移植自 zcode2api 的 ZaiAuthFlow）。
+ * Процесс входа через ZCode CLI OAuth (портирован из zcode2api, класс ZaiAuthFlow).
  *
- * 与 Web OAuth（chat.z.ai/api/oauth/authorize）不同，CLI OAuth 走的是
- * zcode.z.ai 专门为第三方 CLI 工具设计的接口，返回的 JWT 自带 billing
- * 查询权限，无需登录 ZCode 客户端「激活」即可查询额度。
+ * В отличие от Web OAuth (chat.z.ai/api/oauth/authorize), CLI OAuth обращается
+ * к интерфейсу zcode.z.ai, специально разработанному для сторонних CLI-инструментов:
+ * возвращаемый JWT уже содержит права на запрос биллинга, так что для проверки
+ * квоты не нужно «активировать» вход в клиенте ZCode.
  *
- * 流程：
- *   1. init()  → POST /oauth/cli/init  → 拿 { flow_id, authorize_url }
- *   2. 用户在【系统浏览器】打开 authorize_url 登录
- *   3. poll(flow_id) → 轮询直到 status=ready，拿 { token, zai.access_token, zai.refresh_token, user }
+ * Поток:
+ *   1. init()  → POST /oauth/cli/init  → получаем { flow_id, authorize_url }
+ *   2. пользователь открывает authorize_url в системном браузере и входит
+ *   3. poll(flow_id) → опрашиваем, пока status=ready, получаем { token, zai.access_token, zai.refresh_token, user }
  *
- * poll 返回的 data 结构与原 oauthBrowser.exchangeToken() 完全对齐，
- * 所以 oauth.finishLogin() 写盘逻辑可原样复用。
+ * Структура данных из poll полностью совпадает с oauthBrowser.exchangeToken(),
+ * поэтому oauth.finishLogin() для записи на диск используется как есть.
  *
- * poll_token：init / poll 请求都要带 Authorization: Bearer <poll_token>，
- * 用于标识同一次登录流程（与参考项目一致）。
+ * poll_token: запросы init и poll оба передают Authorization: Bearer <poll_token>,
+ * он идентифицирует один и тот же процесс входа (как в референсном проекте).
  */
 const crypto = require('crypto');
 
@@ -24,12 +25,12 @@ const API_BASE = 'https://zcode.z.ai/api/v1';
 class ZaiAuthFlow {
   constructor(apiBase) {
     this.apiBase = apiBase || API_BASE;
-    // poll_token：标识同一次登录流程，init 和 poll 都要带
+    // poll_token: идентифицирует один процесс входа; нужен и в init, и в poll
     this.pollToken = crypto.randomBytes(32).toString('hex');
   }
 
   /**
-   * 发起 OAuth 流程。
+   * Запускает процесс OAuth.
    * @returns {Promise<{flowId:string, authorizeUrl:string}>}
    */
   async init() {
@@ -50,17 +51,17 @@ class ZaiAuthFlow {
     const flowId = data.flow_id;
     const authorizeUrl = data.authorize_url;
     if (!flowId || !authorizeUrl) {
-      throw new Error('返回的 OAuth 流程数据不完整');
+      throw new Error('Полученные данные процесса OAuth неполны');
     }
     return { flowId: flowId, authorizeUrl: authorizeUrl };
   }
 
   /**
-   * 轮询登录状态。
+   * Опрашивает состояние входа.
    * @param {string} flowId
    * @returns {Promise<{status:string, token?:string, zai?:object, user?:object}>}
    *   status: 'pending' | 'ready' | 'failed'
-   *   ready 时附带 token / zai.access_token / zai.refresh_token / user
+   *   при ready прилагаются token / zai.access_token / zai.refresh_token / user
    */
   async poll(flowId) {
     const res = await fetch(this.apiBase + '/oauth/cli/poll/' + flowId, {

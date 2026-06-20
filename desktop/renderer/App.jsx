@@ -22,10 +22,10 @@ import ConfirmDialog from './components/ConfirmDialog.jsx';
 export default function App() {
   const [status, setStatus] = useState(null); // {current, zcodeRunning, hasLastBackup}
   const [accounts, setAccounts] = useState([]);
-  const accountsRef = useRef(accounts); // 供 refreshQuota 等回调读取最新账号列表，避免依赖重建
+  const accountsRef = useRef(accounts); // чтобы refreshQuota и другие колбэки читали свежий список аккаунтов, без пересборки зависимостей
   accountsRef.current = accounts;
   const [loading, setLoading] = useState(true);
-  const [busy, setBusy] = useState(false); // 全局忙态（切换/回滚进行中，禁用所有按钮）
+  const [busy, setBusy] = useState(false); // глобальное занято (переключение/откат выполняется, все кнопки отключены)
   const [quota, setQuota] = useState(null);
   const [quotaLoading, setQuotaLoading] = useState(false);
   const [accountQuotas, setAccountQuotas] = useState({});
@@ -35,14 +35,14 @@ export default function App() {
   const [captureOpen, setCaptureOpen] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
   const [confirm, setConfirm] = useState(null); // {title, desc, onOk}
-  const [renamingId, setRenamingId] = useState(null); // 正在重命名的账号 id
+  const [renamingId, setRenamingId] = useState(null); // id переименовываемого аккаунта
   const [search, setSearch] = useState('');
   const [filters, setFilters] = useState({ health: 'all', quota: 'all' });
   const [selectedAccountIds, setSelectedAccountIds] = useState({});
 
   const showToast = useCallback((type, msg) => setToast({ type, msg }), []);
 
-  // 刷新所有数据
+  // Обновить все данные
   const refreshAccountQuotas = useCallback(async (list) => {
     const ids = (Array.isArray(list) ? list : []).map((x) => x.id).filter(Boolean);
     if (ids.length === 0) {
@@ -63,7 +63,7 @@ export default function App() {
       setAccountQuotas((prev) => {
         const next = { ...prev };
         ids.forEach((id) => {
-          next[id] = { loading: false, ok: false, error: r.error || '额度批量查询失败' };
+          next[id] = { loading: false, ok: false, error: r.error || 'Не удалось получить квоты' };
         });
         return next;
       });
@@ -76,7 +76,7 @@ export default function App() {
         const item = r.data[id];
         next[id] = item && item.ok
           ? { loading: false, ok: true, data: item.data, error: null }
-          : { loading: false, ok: false, error: (item && item.error) || '额度不可查' };
+          : { loading: false, ok: false, error: (item && item.error) || 'Квота недоступна' };
       }
       return next;
     });
@@ -92,7 +92,7 @@ export default function App() {
     }
   }, [refreshAccountQuotas]);
 
-  // 轻量刷新：只拉取 status + 账号列表，不刷新任何账号额度（用于切换账号后，避免全量额度刷新）
+  // Лёгкое обновление: только status + список аккаунтов, без обновления квот (после переключения, чтобы не тянуть все квоты)
   const refreshListOnly = useCallback(async () => {
     const s = await window.api.status();
     const l = await window.api.list();
@@ -100,7 +100,7 @@ export default function App() {
     if (l.ok) setAccounts(l.data);
   }, []);
 
-  // 仅刷新某一个账号的额度：只改这一个 id 的状态，不影响其它卡片
+  // Обновить квоту только одного аккаунта: меняет состояние только этого id, не трогает остальные карточки
   const refreshOneAccountQuota = useCallback(async (id) => {
     if (!id) return;
     setAccountQuotas((prev) => ({
@@ -113,7 +113,7 @@ export default function App() {
       [id]:
         r && r.ok
           ? { loading: false, ok: true, data: r.data, error: null }
-          : { loading: false, ok: false, error: (r && r.error) || '额度不可查' },
+          : { loading: false, ok: false, error: (r && r.error) || 'Квота недоступна' },
     }));
   }, []);
 
@@ -153,9 +153,9 @@ export default function App() {
     try {
       const ids = selectedIds.length ? selectedIds : undefined;
       const r = await window.api.exportAccounts(ids);
-      if (!r.ok) { showToast('error', r.error || '导出失败'); return; }
+      if (!r.ok) { showToast('error', r.error || 'Ошибка экспорта'); return; }
       if (r.data?.canceled) return;
-      showToast('success', `已导出 ${r.data?.count || 0} 个账号，请妥善保管导出文件`);
+      showToast('success', `Экспортировано аккаунтов: ${r.data?.count || 0}. Храните файл экспорта в надёжном месте`);
       if (selectedIds.length) setSelectedAccountIds({});
     } finally {
       setBusy(false);
@@ -166,7 +166,7 @@ export default function App() {
     setBusy(true);
     try {
       const r = await window.api.importAccounts();
-      if (!r.ok) { showToast('error', r.error || '导入失败'); return; }
+      if (!r.ok) { showToast('error', r.error || 'Ошибка импорта'); return; }
       if (r.data?.canceled) return;
 
       const imported = r.data?.imported || [];
@@ -178,14 +178,14 @@ export default function App() {
 
       const ids = imported.map((x) => x.id).filter(Boolean);
       const fileErrors = (r.data?.files || []).filter((x) => x.error).length;
-      const fileText = r.data?.fileCount > 1 ? `，共 ${r.data.fileCount} 个文件` : '';
-      const skippedText = skipped.length ? `，跳过 ${skipped.length} 项` : '';
-      const errorText = fileErrors ? `，${fileErrors} 个文件失败` : '';
+      const fileText = r.data?.fileCount > 1 ? `, всего файлов: ${r.data.fileCount}` : '';
+      const skippedText = skipped.length ? `, пропущено: ${skipped.length}` : '';
+      const errorText = fileErrors ? `, файлов с ошибкой: ${fileErrors}` : '';
       if (ids.length) {
-        showToast('success', `已导入 ${ids.length} 个账号${fileText}${skippedText}${errorText}，正在刷新额度`);
+        showToast('success', `Импортировано аккаунтов: ${ids.length}${fileText}${skippedText}${errorText}. Обновляем квоту`);
         await refreshImportedQuotas(ids);
       } else {
-        showToast(skipped.length || fileErrors ? 'info' : 'error', skipped.length || fileErrors ? `没有新账号导入${fileText}${skippedText}${errorText}` : '导入文件中没有可用账号');
+        showToast(skipped.length || fileErrors ? 'info' : 'error', skipped.length || fileErrors ? `Новых аккаунтов не импортировано${fileText}${skippedText}${errorText}` : 'В файлах импорта нет пригодных аккаунтов');
       }
     } finally {
       setBusy(false);
@@ -193,7 +193,7 @@ export default function App() {
   }, [refreshImportedQuotas, showToast]);
 
   const refreshQuota = useCallback(async () => {
-    // 总额度现在是所有账号合计，刷新 = 重新拉取所有账号额度
+    // Общая квота теперь — сумма по всем аккаунтам, обновление = перетянуть квоты всех аккаунтов
     setQuotaLoading(true);
     await refreshAccountQuotas(accountsRef.current);
     setQuotaLoading(false);
@@ -203,23 +203,23 @@ export default function App() {
     (async () => {
       setLoading(true);
       await refresh();
-      // refresh() 已拉取所有账号额度，accountQuotas 更新后 aggregateQuota 自动计算合计，无需再单独刷新
+      // refresh() уже тянет квоты всех аккаунтов; после обновления accountQuotas aggregateQuota сам посчитает сумму — отдельного обновления не требуется
       setLoading(false);
     })();
   }, [refresh]);
 
-  // toast 自动消失
+  // toast исчезает автоматически
   useEffect(() => {
     if (!toast) return;
     const t = setTimeout(() => setToast(null), 3500);
     return () => clearTimeout(t);
   }, [toast]);
 
-  // 当前登录账号对应的快照 id（用于卡片显"当前"角标）
-  // 注意：账号 id 优先用 emailShortId（同邮箱去重），故这里也优先用 emailShortId 匹配 acc.id
+  // id снимка текущего залогиненного аккаунта (для значка «Текущий» на карточке)
+  // Важно: id аккаунта предпочтительно использует emailShortId (дедупликация по той же почте), поэтому здесь тоже предпочитаем совпадение по emailShortId
   const currentAccountId = status?.current?.emailShortId || status?.current?.shortId || null;
 
-  // 自动刷新当前账号额度：每 60s 轮询一次，保证使用中的账号额度是最新的（无需手动点刷新）
+  // Автообновление квоты текущего аккаунта: опрос раз в 60 c, чтобы у активного аккаунта всегда была свежая квота (без ручного обновления)
   useEffect(() => {
     if (!currentAccountId || loading) return;
     const timer = setInterval(() => {
@@ -228,7 +228,7 @@ export default function App() {
     return () => clearInterval(timer);
   }, [currentAccountId, loading, refreshOneAccountQuota]);
 
-  // 总额度概览：聚合列表【所有账号】的额度，按模型名分组累加，随 accountQuotas 动态变化
+  // Обзор общей квоты: агрегация квот всех аккаунтов из списка, группировка по имени модели, динамически зависит от accountQuotas
   const aggregateQuota = useMemo(() => {
     const byModel = {}; // { modelName: { remaining, total, percentUsedSum, count } }
     let hasAny = false;
@@ -238,7 +238,7 @@ export default function App() {
       hasAny = true;
       if (q.data.refreshedAt && q.data.refreshedAt > latestRefresh) latestRefresh = q.data.refreshedAt;
       for (const item of q.data.items) {
-        const name = item.name || '未知模型';
+        const name = item.name || 'неизвестная модель';
         if (!byModel[name]) byModel[name] = { remaining: 0, total: 0, pctSum: 0, pctCount: 0 };
         const slot = byModel[name];
         if (item.remaining != null) slot.remaining += item.remaining;
@@ -259,12 +259,12 @@ export default function App() {
       items,
       refreshedAt: latestRefresh || null,
       display: {
-        remaining: new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 0 }).format(totalRemaining),
+        remaining: new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 }).format(totalRemaining),
       },
     };
   }, [accountQuotas]);
 
-  // 搜索 + 筛选：组合生效，默认显示全部
+  // Поиск + фильтр: действуют вместе, по умолчанию показано всё
   const onFilterChange = useCallback((key, value) => {
     setFilters((prev) => ({ ...prev, [key]: value }));
   }, []);
@@ -276,7 +276,7 @@ export default function App() {
   const filteredAccounts = (() => {
     const q = search.trim().toLowerCase();
     return accounts.filter((acc) => {
-      // 搜索：名称 / 邮箱 / 名称(name) / 提供方
+      // поиск: название / почта / name / provider
       if (q) {
         const hay = [acc.label, acc.email, acc.name, acc.provider]
           .filter(Boolean)
@@ -284,12 +284,12 @@ export default function App() {
           .toLowerCase();
         if (!hay.includes(q)) return false;
       }
-      // 健康状态
+      // состояние здоровья
       if (filters.health !== 'all') {
         const h = acc.health?.status || 'unknown';
         if (h !== filters.health) return false;
       }
-      // 额度状态：可查 / 不可查
+      // состояние квоты: доступна / недоступна
       if (filters.quota !== 'all') {
         const ok = accountQuotas[acc.id]?.ok;
         if (filters.quota === 'available' && !ok) return false;
@@ -319,94 +319,94 @@ export default function App() {
     });
   }, [allVisibleSelected, visibleIds]);
 
-  // 捕获
+  // Сохранение
   const handleCapture = async (label) => {
     setBusy(true);
     const r = await window.api.capture({ label, note: '' });
     setBusy(false);
     if (!r.ok) {
-      showToast('error', '捕获失败：' + r.error);
+      showToast('error', 'Ошибка сохранения: ' + r.error);
       return;
     }
     if (r.data.created) {
-      showToast('success', `已捕获账号：${r.data.meta.label}`);
+      showToast('success', `Аккаунт сохранён: ${r.data.meta.label}`);
       setCaptureOpen(false);
       await refresh();
     } else if (r.data.skipped) {
-      showToast('info', r.data.message + '（如需更新请先删除再捕获）');
+      showToast('info', r.data.message + ' (чтобы обновить — сначала удалите, потом сохраните снова)');
     }
   };
 
-  // 切换
+  // Переключение
   const handleUse = async (acc) => {
     setConfirm({
-      title: '切换账号',
-      desc: `将关闭并重启 ZCode，切换到「${acc.label}」。`,
+      title: 'Переключить аккаунт',
+      desc: `ZCode будет закрыт и перезапущен, переключение на «${acc.label}».`,
       wide: true,
       detail: (
         <div>
           <div className="confirm-grid">
             <div className="confirm-card">
-              <span className="confirm-label">当前账号</span>
-              <strong className="confirm-email">{status?.current?.email || status?.current?.label || '未识别'}</strong>
+              <span className="confirm-label">Текущий аккаунт</span>
+              <strong className="confirm-email">{status?.current?.email || status?.current?.label || 'Не распознан'}</strong>
               <small>{status?.current?.provider || '-'} · {status?.current?.shortId || '-'}</small>
             </div>
             <div className="confirm-card target">
-              <span className="confirm-label">目标账号</span>
+              <span className="confirm-label">Целевой аккаунт</span>
               <strong className="confirm-email">{acc.email || acc.label}</strong>
               <small>{acc.provider} · {acc.id}</small>
             </div>
           </div>
           <div className="confirm-notes">
-            <div>快照状态：<strong>{acc.health?.summary || '未检查'}</strong></div>
-            <div>额度概览：<strong>{accountQuotas[acc.id]?.ok ? `剩余 ${accountQuotas[acc.id].data?.display?.remaining || '未知'} / 总量 ${accountQuotas[acc.id].data?.display?.total || '未知'}` : (accountQuotas[acc.id]?.error || '暂不可查')}</strong></div>
-            <div>将执行：关闭 ZCode → 备份 .last → 写入登录态 → 重启 ZCode</div>
+            <div>Состояние снимка: <strong>{acc.health?.summary || 'Не проверен'}</strong></div>
+            <div>Обзор квоты: <strong>{accountQuotas[acc.id]?.ok ? `остаток ${accountQuotas[acc.id].data?.display?.remaining || 'н/д'} / всего ${accountQuotas[acc.id].data?.display?.total || 'н/д'}` : (accountQuotas[acc.id]?.error || 'недоступна')}</strong></div>
+            <div>Будет выполнено: закрытие ZCode → резервная копия .last → запись логина → перезапуск ZCode</div>
           </div>
         </div>
       ),
-      confirmText: '切换并重启',
+      confirmText: 'Переключить и перезапустить',
       onOk: async () => {
         setConfirm(null);
         setBusy(true);
-        showToast('info', '正在切换，请稍候（会自动重启 ZCode）…');
+        showToast('info', 'Выполняется переключение, подождите (ZCode перезапустится автоматически)…');
         const r = await window.api.use(acc.id);
         setBusy(false);
         if (r.ok) {
-          showToast('success', `已切换到「${acc.label}」`);
-          // 切换瞬间立即把目标账号额度置 loading 态，
-          // 这样左上角当前账号卡片马上显示"额度加载中…"，无需等 60s 定时器
+          showToast('success', `Переключено на «${acc.label}»`);
+          // Сразу после переключения ставим квоту целевого аккаунта в loading,
+          // чтобы карточка текущего аккаунта вверху сразу показывала «Обновление…», не дожидаясь таймера 60 c
           setAccountQuotas((prev) => ({
             ...prev,
             [acc.id]: { ...(prev[acc.id] || {}), loading: true, ok: false, error: null },
           }));
-          // 仅刷新状态+列表，不刷新所有账号额度（其它账号额度不变，无需重拉）
+          // Обновляем только статус + список, без обновления квот всех аккаунтов (остальные не изменились)
           await refreshListOnly();
-          // 只刷新切换后的目标账号额度
+          // Обновляем квоту только целевого аккаунта после переключения
           await refreshOneAccountQuota(acc.id);
         } else {
-          showToast('error', '切换失败：' + r.error);
+          showToast('error', 'Ошибка переключения: ' + r.error);
         }
       },
     });
   };
 
-  // 删除
+  // Удаление
   const handleDelete = async (acc) => {
     setConfirm({
-      title: '删除账号快照',
-      desc: `确定删除「${acc.label}」？该账号的登录态快照将被清除（不影响 ZCode 当前登录态）。`,
+      title: 'Удаление снимка аккаунта',
+      desc: `Удалить «${acc.label}»? Снимок логина этого аккаунта будет стёрт (на текущий логин ZCode это не влияет).`,
       danger: true,
-      confirmText: '删除',
+      confirmText: 'Удалить',
       onOk: async () => {
         setConfirm(null);
         setBusy(true);
         const r = await window.api.remove(acc.id);
         setBusy(false);
         if (r.ok && r.data.removed) {
-          showToast('success', '已删除');
-          // 仅刷新状态+列表，不刷新所有账号额度（其他账号额度不变，无需重拉）
+          showToast('success', 'Удалено');
+          // Обновляем только статус + список, без обновления квот остальных аккаунтов
           await refreshListOnly();
-          // 清理被删账号在 accountQuotas 里的残留条目，避免脏数据
+          // Чистим остаточную запись удалённого аккаунта из accountQuotas, чтобы не было грязных данных
           setAccountQuotas((prev) => {
             if (!prev[acc.id]) return prev;
             const next = { ...prev };
@@ -414,7 +414,7 @@ export default function App() {
             return next;
           });
         } else {
-          showToast('error', '删除失败');
+          showToast('error', 'Ошибка удаления');
         }
       },
     });
@@ -424,16 +424,16 @@ export default function App() {
     const selectedAccounts = accounts.filter((acc) => selectedAccountIds[acc.id]);
     if (!selectedAccounts.length) return;
     setConfirm({
-      title: '批量删除账号快照',
-      desc: `确定删除已选的 ${selectedAccounts.length} 个账号？这些账号的登录态快照将被清除（不影响 ZCode 当前登录态）。`,
+      title: 'Пакетное удаление снимков аккаунтов',
+      desc: `Удалить выбранные аккаунты (${selectedAccounts.length})? Снимки логина этих аккаунтов будут стёрты (на текущий логин ZCode это не влияет).`,
       danger: true,
-      confirmText: `删除 ${selectedAccounts.length} 个账号`,
+      confirmText: `Удалить ${selectedAccounts.length} акк.`,
       detail: (
         <div className="confirm-notes">
           {selectedAccounts.slice(0, 8).map((acc) => (
-            <div key={acc.id}>将删除：<strong>{acc.email || acc.label || acc.id}</strong></div>
+            <div key={acc.id}>Будет удалён: <strong>{acc.email || acc.label || acc.id}</strong></div>
           ))}
-          {selectedAccounts.length > 8 && <div>另有 {selectedAccounts.length - 8} 个账号…</div>}
+          {selectedAccounts.length > 8 && <div>И ещё аккаунтов: {selectedAccounts.length - 8}…</div>}
         </div>
       ),
       onOk: async () => {
@@ -454,12 +454,12 @@ export default function App() {
           selectedAccounts.forEach((acc) => delete next[acc.id]);
           return next;
         });
-        showToast(failed ? 'info' : 'success', failed ? `已删除 ${removed} 个账号，${failed} 个删除失败` : `已删除 ${removed} 个账号`);
+        showToast(failed ? 'info' : 'success', failed ? `Удалено аккаунтов: ${removed}, с ошибкой: ${failed}` : `Удалено аккаунтов: ${removed}`);
       },
     });
   };
 
-  // 重命名（inline 编辑）
+  // Переименование (inline-редактирование)
   const handleRename = async (acc, newLabel) => {
     setRenamingId(null);
     if (!newLabel || newLabel === acc.label) return;
@@ -467,29 +467,29 @@ export default function App() {
     const r = await window.api.rename(acc.id, newLabel);
     setBusy(false);
     if (r.ok) {
-      showToast('success', '已重命名');
+      showToast('success', 'Переименовано');
       await refresh();
     } else {
-      showToast('error', '重命名失败：' + r.error);
+      showToast('error', 'Ошибка переименования: ' + r.error);
     }
   };
 
-  // 回滚
+  // Откат
   const handleRollback = async () => {
     setConfirm({
-      title: '回滚到切换前',
-      desc: '将恢复到上一次切换前的登录态（使用 .last 备份），并重启 ZCode。',
+      title: 'Откат к состоянию до переключения',
+      desc: 'Логин будет восстановлен к состоянию до последнего переключения (используется резервная копия .last), ZCode будет перезапущен.',
       onOk: async () => {
         setConfirm(null);
         setBusy(true);
-        showToast('info', '正在回滚…');
+        showToast('info', 'Выполняется откат…');
         const r = await window.api.rollback();
         setBusy(false);
         if (r.ok) {
-          showToast('success', '已回滚');
+          showToast('success', 'Откат выполнен');
           await refresh();
         } else {
-          showToast('error', '回滚失败：' + r.error);
+          showToast('error', 'Ошибка отката: ' + r.error);
         }
       },
     });
@@ -497,17 +497,17 @@ export default function App() {
 
   return (
     <div className="app">
-      {/* 顶栏 */}
+      {/* Верхняя панель */}
       <header className="topbar">
         <h1>
           <span className="logo-dot" />
-          ZCode 账号切换器
+          Переключатель аккаунтов ZCode
         </h1>
         <div className="topbar-actions">
           <button
             className="btn btn-ghost btn-icon"
-            title="刷新"
-            aria-label="刷新账号列表和额度"
+            title="Обновить"
+            aria-label="Обновить список аккаунтов и квоты"
             onClick={async () => { await refresh(); await refreshQuota(); }}
             disabled={busy}
           >
@@ -517,26 +517,26 @@ export default function App() {
             className="btn"
             onClick={handleImportAccounts}
             disabled={busy}
-            title="从导出的账号快照文件导入"
+            title="Импорт из файла экспорта снимков аккаунтов"
           >
             <Upload size={16} />
-            导入账号
+            Импорт аккаунтов
           </button>
           <button
             className="btn"
             onClick={handleExportAccounts}
             disabled={busy || accounts.length === 0}
-            title={selectedCount ? `导出已勾选的 ${selectedCount} 个账号` : '未勾选时导出全部账号，导出的文件包含账号登录态，请妥善保管'}
+            title={selectedCount ? `Экспортировать выбранные аккаунты (${selectedCount})` : 'Без выбора экспортируются все аккаунты. Файл экспорта содержит логин — храните его в надёжном месте'}
           >
             <Download size={16} />
-            {selectedCount ? `导出已选 ${selectedCount}` : '导出账号'}
+            {selectedCount ? `Экспорт выбранных ${selectedCount}` : 'Экспорт аккаунтов'}
           </button>
           <button
             className="btn"
             onClick={() => setCaptureOpen(true)}
             disabled={busy}
           >
-            捕获当前账号
+            Сохранить текущий аккаунт
           </button>
           <button
             className="btn btn-primary"
@@ -544,15 +544,15 @@ export default function App() {
             disabled={busy}
           >
             <Plus size={16} />
-            添加账号
+            Добавить аккаунт
           </button>
         </div>
       </header>
 
-      {/* 状态栏 */}
+      {/* Статус-бар */}
       <StatusBar status={status} loading={loading} quota={aggregateQuota} quotaLoading={quotaLoading} onRefreshQuota={refreshQuota} currentQuota={currentAccountId ? accountQuotas[currentAccountId] : null} />
 
-      {/* 搜索 + 筛选工具栏（有账号时才显示）*/}
+      {/* Панель поиска + фильтров (показывается, только когда есть аккаунты) */}
       {!loading && accounts.length > 0 && (
         <Toolbar
           search={search}
@@ -565,61 +565,61 @@ export default function App() {
         />
       )}
 
-      {/* 导出选择条 */}
+      {/* Полоса выбора экспорта */}
       {!loading && accounts.length > 0 && (
         <div className="export-select-bar">
-          <span>{selectedCount ? `已选择 ${selectedCount} 个账号用于导出` : '勾选账号后可只导出所选；不勾选则导出全部'}</span>
+          <span>{selectedCount ? `Выбрано аккаунтов для экспорта: ${selectedCount}` : 'Отметьте аккаунты, чтобы экспортировать только выбранные; без выбора экспортируются все'}</span>
           <div className="export-select-actions">
             <button className="btn btn-ghost btn-sm" onClick={toggleVisibleSelected} disabled={busy || visibleIds.length === 0}>
-              {allVisibleSelected ? '取消全选当前结果' : '全选当前结果'}
+              {allVisibleSelected ? 'Снять выделение с результатов' : 'Выбрать все результаты'}
             </button>
             <button className="btn btn-ghost btn-sm" onClick={() => setSelectedAccountIds({})} disabled={busy || selectedCount === 0}>
-              清空选择
+              Очистить выбор
             </button>
             <button className="btn btn-danger btn-sm" onClick={handleDeleteSelected} disabled={busy || selectedCount === 0}>
-              删除已选
+              Удалить выбранные
             </button>
           </div>
         </div>
       )}
 
-      {/* 账号列表 */}
+      {/* Список аккаунтов */}
       <main className="account-list">
         {loading ? (
           <div className="empty">
             <RefreshCw size={40} className="empty-icon spin" />
-            <p>加载中…</p>
+            <p>Загрузка…</p>
           </div>
         ) : accounts.length === 0 ? (
           <div className="empty">
             <Users size={56} className="empty-icon" />
-            <strong className="empty-title">还没有保存任何账号</strong>
+            <strong className="empty-title">Аккаунты ещё не сохранены</strong>
             <p>
-              点击下方添加，或先在 ZCode 登录后捕获当前登录态。
+              Добавьте ниже или сначала войдите в ZCode, затем сохраните текущий логин.
             </p>
             <div className="empty-actions">
               <button className="btn btn-primary empty-action" onClick={() => setAddOpen(true)} disabled={busy}>
                 <Plus size={16} />
-                添加账号
+                Добавить аккаунт
               </button>
               <button className="btn empty-action" onClick={handleImportAccounts} disabled={busy}>
                 <Upload size={16} />
-                导入账号
+                Импорт аккаунтов
               </button>
               <button className="btn empty-action" onClick={() => setCaptureOpen(true)} disabled={busy}>
-                捕获当前账号
+                Сохранить текущий аккаунт
               </button>
             </div>
           </div>
         ) : filteredAccounts.length === 0 ? (
           <div className="empty">
             <SearchX size={56} className="empty-icon" />
-            <strong className="empty-title">没有匹配账号</strong>
+            <strong className="empty-title">Нет подходящих аккаунтов</strong>
             <p>
-              当前搜索或筛选条件下没有结果，请更换关键词或清空筛选。
+              При текущем поиске или фильтре ничего не найдено — смените ключевые слова или сбросьте фильтр.
             </p>
             <button className="btn btn-primary btn-sm empty-action" onClick={clearFilters}>
-              清空筛选
+              Сбросить фильтр
             </button>
           </div>
         ) : (
@@ -643,35 +643,35 @@ export default function App() {
         )}
       </main>
 
-      {/* 底栏 */}
+      {/* Нижняя панель */}
       <footer className="footer">
         <button
           className="btn btn-ghost btn-sm"
           onClick={handleRollback}
           disabled={busy || !status?.hasLastBackup}
-          aria-label="回滚到上一次切换前的登录态"
+          aria-label="Откатить логин к состоянию до последнего переключения"
           title={
             status?.hasLastBackup
-              ? '回滚到上一次切换前的登录态'
-              : '暂无可回滚的备份'
+              ? 'Откатить логин к состоянию до последнего переключения'
+              : 'Нет резервной копии для отката'
           }
         >
           <Undo2 size={14} />
-          回滚上次切换
+          Откатить последнее переключение
         </button>
         <span className="footer-tip">
           <Info size={13} />
-          切换会自动关闭并重启 ZCode
+          Переключение автоматически закрывает и перезапускает ZCode
         </span>
       </footer>
 
-      {/* 弹窗 */}
+      {/* Модальные окна */}
       {captureOpen && (
         <CaptureModal
           onClose={() => setCaptureOpen(false)}
           onConfirm={handleCapture}
           busy={busy}
-          defaultName={status?.current ? '账号-' + status.current.shortId : ''}
+          defaultName={status?.current ? 'Аккаунт-' + status.current.shortId : ''}
         />
       )}
       {addOpen && (
@@ -679,7 +679,7 @@ export default function App() {
           onClose={() => setAddOpen(false)}
           onDone={async (newAccountId) => {
             setAddOpen(false);
-            // 只刷新账号列表数据 + 当前状态，不刷新原有账号的额度
+            // Обновляем только список аккаунтов + текущий статус, без обновления квот прежних аккаунтов
             const s = await window.api.status();
             const l = await window.api.list();
             if (s.ok) setStatus(s.data);
@@ -690,20 +690,20 @@ export default function App() {
             const latest = accountsAfterAdd[accountsAfterAdd.length - 1];
             const targetId = exists ? newAccountId : latest?.id;
 
-            // 自动刷新新增账号的额度（用列表中真实存在的 id，避免异步事件里的旧 id 造成快照找不到）
+            // Автообновление квоты нового аккаунта (используем реально существующий id из списка, чтобы не ловить устаревший id из асинхронного события)
             if (targetId) {
-              // 先置 loading 态，避免卡片短暂显示"额度不可查"
+              // Сначала ставим loading, чтобы карточка не мигала «Квота недоступна»
               setAccountQuotas((prev) => ({
                 ...prev,
                 [targetId]: { loading: true, ok: false, error: null },
               }));
               await refreshOneAccountQuota(targetId);
-              // 新账号服务端 billing 可能未即时就绪（部分模型额度延迟初始化）：
-              // 渐进式自动重试 3 次（8s / 20s / 40s），覆盖服务端初始化窗口
+              // billing на сервере для нового аккаунта может быть ещё не готов (часть квот моделей инициализируется с задержкой):
+              // прогрессивный авто-ретрай 3 раза (8 c / 20 c / 40 c), покрывает окно инициализации на сервере
               [8000, 20000, 40000].forEach((delay) => {
                 setTimeout(() => {
                   setAccountQuotas((prev) => {
-                    if (prev[targetId]?.ok && prev[targetId]?.data?.items?.length) return prev; // 已有数据就不重试
+                    if (prev[targetId]?.ok && prev[targetId]?.data?.items?.length) return prev; // данные уже есть — не повторяем
                     refreshOneAccountQuota(targetId);
                     return prev;
                   });

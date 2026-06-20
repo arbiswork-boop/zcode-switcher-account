@@ -2,20 +2,20 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Loader2, UserPlus, CheckCircle2, LogIn, ShieldCheck } from 'lucide-react';
 
 /**
- * 添加账号弹窗（CLI OAuth + 系统浏览器跳转）
+ * Модальное окно добавления аккаунта (CLI OAuth + переход в системный браузер)
  *
- * 用户只需点「开始」，工具会：
- *   1. 调 CLI OAuth init 拿授权链接，自动用系统浏览器打开
- *   2. 用户在自带浏览器里登录 Z.ai 账号（无需回工具点任何按钮）
- *   3. 工具后台轮询 poll 接口，登录成功的瞬间自动写盘 + 快照
- *   4. 弹窗显示「✓ 已添加」并自动关闭
+ * Пользователь нажимает «Начать», и инструмент:
+ *   1. вызывает CLI OAuth init, получает ссылку авторизации и открывает её в системном браузере
+ *   2. пользователь входит в аккаунт Z.ai в своём браузере (не нужно возвращаться в инструмент)
+ *   3. инструмент в фоне опрашивает poll и в момент успеха пишет на диск + делает снимок
+ *   4. окно показывает «✓ Добавлено» и закрывается само
  *
- * 相比旧的无痕浏览器方案：
- *   - 去掉 Chromium 170MB 依赖
- *   - CLI OAuth 返回的 JWT 自带 billing 权限，登录后即可查额度
- *   - 用户自带浏览器风控更友好
+ * По сравнению со старой схемой инкогнито-браузера:
+ *   - убрана зависимость от Chromium 170 МБ
+ *   - JWT из CLI OAuth уже содержит права на биллинг — квоту можно запрашивать сразу после входа
+ *   - собственный браузер пользователя «дружелюбнее» для антифрода
  *
- * 全程通过 onFlowEvent 事件接收主进程的阶段回调。
+ * Весь процесс получает поэтапные колбэки из главного процесса через onFlowEvent.
  */
 export default function AddAccountModal({ onClose, onDone, showToast }) {
   // phase: opening | waiting | exchanging | saved | error
@@ -23,14 +23,14 @@ export default function AddAccountModal({ onClose, onDone, showToast }) {
   const [progressMsg, setProgressMsg] = useState('');
   const [email, setEmail] = useState('');
   const [error, setError] = useState('');
-  // 局部 busy：只禁用弹窗内按钮，不影响工具栏（全局 busy 会卡死所有操作）
+  // Локальный busy: блокирует только кнопки в окне, не трогает тулбар (глобальный busy заблокировал бы всё)
   const [busy, setBusy] = useState(true);
   const unsubFlowRef = useRef(null);
 
   const cleanup = () => {
     if (unsubFlowRef.current) { unsubFlowRef.current(); unsubFlowRef.current = null; }
   };
-  // 卸载兜底：取消事件订阅 + 通知主进程停轮询
+  // Подстраховка при размонтировании: отписываемся от событий + просим главный процесс остановить опрос
   useEffect(() => {
     return () => {
       cleanup();
@@ -38,7 +38,7 @@ export default function AddAccountModal({ onClose, onDone, showToast }) {
     };
   }, []);
 
-  // 入口：启动 CLI OAuth 流程
+  // Точка входа: запускаем процесс CLI OAuth
   useEffect(() => {
     start();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -48,9 +48,9 @@ export default function AddAccountModal({ onClose, onDone, showToast }) {
     setError('');
     setBusy(true);
     setPhase('opening');
-    setProgressMsg('正在打开系统浏览器...');
+    setProgressMsg('Открываю системный браузер...');
 
-    // 先订阅事件，避免漏早期事件
+    // Сначала подписываемся на события, чтобы не пропустить ранние
     unsubFlowRef.current = window.api.onFlowEvent((event) => handleFlowEvent(event));
 
     const r = await window.api.oauthStart({});
@@ -59,23 +59,23 @@ export default function AddAccountModal({ onClose, onDone, showToast }) {
       fail(r.error);
       return;
     }
-    // oauthStart 返回后，流程在后台跑（开浏览器 + 轮询），后续靠 onFlowEvent 推进
+    // После возврата oauthStart процесс идёт в фоне (открытие браузера + опрос); далее двигается через onFlowEvent
   };
 
-  // 处理流程事件
+  // Обработка событий процесса
   const handleFlowEvent = (event) => {
     switch (event.type) {
       case 'browser-open':
         setPhase('opening');
-        setProgressMsg(event.message || '正在打开系统浏览器');
+        setProgressMsg(event.message || 'Открываю системный браузер');
         break;
       case 'waiting-login':
         setPhase('waiting');
-        setProgressMsg(event.message || '等待登录');
+        setProgressMsg(event.message || 'Ожидание входа');
         break;
       case 'exchanging':
         setPhase('exchanging');
-        setProgressMsg(event.message || '正在保存账号...');
+        setProgressMsg(event.message || 'Сохраняю аккаунт...');
         if (event.email) setEmail(event.email);
         break;
       case 'saved':
@@ -84,17 +84,17 @@ export default function AddAccountModal({ onClose, onDone, showToast }) {
         cleanup();
         if (event.email) setEmail(event.email);
         if (event.skipped) {
-          showToast('info', '该账号已存在（' + (event.account?.label || '已有') + '）');
+          showToast('info', 'Этот аккаунт уже существует (' + (event.account?.label || 'уже добавлен') + ')');
         } else {
-          showToast('success', `已添加账号：${event.account?.label || event.email || '新账号'}`);
+          showToast('success', `Аккаунт добавлен: ${event.account?.label || event.email || 'новый аккаунт'}`);
         }
-        // 传新账号 id 给 onDone，App 只刷新这一个账号的额度（不全量）
+        // Передаём id нового аккаунта в onDone: App обновит квоту только этого аккаунта (без полной перезагрузки)
         setTimeout(() => onDone(event.account?.id), 800);
         break;
       case 'error':
         setBusy(false);
         cleanup();
-        setError(event.message || '流程出错');
+        setError(event.message || 'Ошибка процесса');
         setPhase('error');
         break;
       default:
@@ -103,7 +103,7 @@ export default function AddAccountModal({ onClose, onDone, showToast }) {
   };
 
   const fail = (msg) => {
-    setError(msg || '操作失败');
+    setError(msg || 'Операция не удалась');
     setBusy(false);
     setPhase('error');
   };
@@ -114,7 +114,7 @@ export default function AddAccountModal({ onClose, onDone, showToast }) {
     start();
   };
 
-  // 关闭时取消流程（停轮询；系统浏览器由用户自行关闭）
+  // При закрытии отменяем процесс (останавливаем опрос; системный браузер пользователь закрывает сам)
   const handleClose = () => {
     if (phase === 'exchanging' || phase === 'saved') return;
     cleanup();
@@ -123,11 +123,11 @@ export default function AddAccountModal({ onClose, onDone, showToast }) {
   };
 
   const phaseLabel = {
-    opening: '打开登录页',
-    waiting: '等待登录',
-    exchanging: '保存中',
-    saved: '完成',
-    error: '出错',
+    opening: 'Открытие страницы входа',
+    waiting: 'Ожидание входа',
+    exchanging: 'Сохранение',
+    saved: 'Готово',
+    error: 'Ошибка',
   }[phase] || '';
 
   return (
@@ -135,74 +135,74 @@ export default function AddAccountModal({ onClose, onDone, showToast }) {
       <div className="modal modal-wide" onClick={(e) => e.stopPropagation()}>
         <h2>
           <UserPlus size={18} />
-          添加账号
+          Добавить аккаунт
           {phaseLabel && <span className="phase-tag">{phaseLabel}</span>}
         </h2>
 
-        {/* opening 通用 loading */}
+        {/* opening — общий индикатор загрузки */}
         {phase === 'opening' && (
           <div className="oauth-panel">
             <div className="install-box">
               <Loader2 size={28} className="spin" />
-              <strong>{progressMsg || '准备中...'}</strong>
-              <span className="progress-hint">即将跳转到系统浏览器登录</span>
+              <strong>{progressMsg || 'Подготовка...'}</strong>
+              <span className="progress-hint">Сейчас откроется системный браузер для входа</span>
             </div>
           </div>
         )}
 
-        {/* 等待用户登录 */}
+        {/* Ожидание входа пользователя */}
         {phase === 'waiting' && (
           <div className="oauth-panel">
             <div className="waiting-box">
               <LogIn size={34} />
-              <strong>请在系统浏览器窗口中登录</strong>
-              <span>工具会自动检测登录状态，登录成功后自动完成添加</span>
-              <span className="progress-hint">支持账号密码 / 手机号登录（登录后无需做任何操作）</span>
+              <strong>Выполните вход в окне системного браузера</strong>
+              <span>Инструмент сам отследит вход и автоматически завершит добавление</span>
+              <span className="progress-hint">Поддерживается вход по логину-паролю / номеру телефона (после входа ничего нажимать не нужно)</span>
               <Loader2 size={20} className="spin" />
             </div>
           </div>
         )}
 
-        {/* 正在保存账号 */}
+        {/* Сохранение аккаунта */}
         {phase === 'exchanging' && (
           <div className="oauth-panel">
             <div className="install-box">
               <ShieldCheck size={28} color="#22c55e" />
-              <strong>登录成功，正在保存账号...</strong>
+              <strong>Вход выполнен, сохраняю аккаунт...</strong>
               <Loader2 size={20} className="spin" />
-              <span className="progress-hint">全程自动化，请稍候</span>
+              <span className="progress-hint">Всё автоматически, подождите немного</span>
             </div>
           </div>
         )}
 
-        {/* 成功 */}
+        {/* Успех */}
         {phase === 'saved' && (
           <div className="oauth-panel">
             <div className="logged-in-box">
               <CheckCircle2 size={32} color="#22c55e" />
-              <strong>账号已添加成功</strong>
+              <strong>Аккаунт успешно добавлен</strong>
               {email && <span className="login-email">{email}</span>}
             </div>
           </div>
         )}
 
-        {/* 错误 */}
+        {/* Ошибка */}
         {phase === 'error' && (
           <div className="oauth-panel">
             <div className="oauth-error">
-              <strong>出错：</strong>{error}
+              <strong>Ошибка:</strong>{error}
             </div>
           </div>
         )}
 
-        {/* 底部操作 */}
+        {/* Нижние действия */}
         <div className="modal-actions">
           <button className="btn" onClick={handleClose} disabled={busy}>
-            {phase === 'saved' || phase === 'error' ? '关闭' : '取消'}
+            {phase === 'saved' || phase === 'error' ? 'Закрыть' : 'Отмена'}
           </button>
           {phase === 'error' && (
             <button className="btn btn-primary" onClick={retry} disabled={busy}>
-              重试
+              Повторить
             </button>
           )}
         </div>

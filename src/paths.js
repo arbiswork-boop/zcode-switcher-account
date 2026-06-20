@@ -1,15 +1,15 @@
 'use strict';
 /**
- * 路径常量（跨平台：Windows + Linux）
+ * Константы путей (кроссплатформенно: Windows + Linux)
  *
- * ZCode 客户端的登录态文件（所有平台相同布局）：
- *   ~/.zcode/v2/credentials.json   -> 加密的 OAuth token（enc:v1:...）
- *   ~/.zcode/v2/config.json        -> 每个 provider 的 apiKey JWT（明文，含 user_id）
+ * Файлы логина клиента ZCode (одинаковое расположение на всех платформах):
+ *   ~/.zcode/v2/credentials.json   -> зашифрованный OAuth token (enc:v1:...)
+ *   ~/.zcode/v2/config.json        -> apiKey JWT для каждого provider (открытый текст, содержит user_id)
  *
- * ZCode 客户端可执行文件：
- *   Windows: C:\Program Files\ZCode\ZCode.exe（及若干候选）
- *   Linux:   AppImage（~/.local/opt/zcode/ZCode-*-linux-x64.AppImage），
- *            经由 ZCODE_BIN 环境变量 / .desktop Exec / PATH 上的 zcode 检测
+ * Исполняемый файл клиента ZCode:
+ *   Windows: C:\Program Files\ZCode\ZCode.exe (и несколько кандидатов)
+ *   Linux:   AppImage (~/.local/opt/zcode/ZCode-*-linux-x64.AppImage),
+ *            определяется через переменную ZCODE_BIN / .desktop Exec / zcode в PATH
  */
 const os = require('os');
 const path = require('path');
@@ -21,15 +21,15 @@ const IS_WIN = process.platform === 'win32';
 const HOME = os.homedir();
 const APPDATA = process.env.APPDATA || path.join(HOME, 'AppData', 'Roaming');
 
-// ZCode 数据目录（Linux 与 Windows 一致：~/.zcode/v2）
+// Каталог данных ZCode (на Linux и Windows одинаков: ~/.zcode/v2)
 const ZCODE_V2_DIR = path.join(HOME, '.zcode', 'v2');
 
-// 登录态文件（这两份构成一份完整账号快照）
+// Файлы логина (эти два файла составляют полный снимок аккаунта)
 const CREDENTIALS_FILE = path.join(ZCODE_V2_DIR, 'credentials.json');
 const CONFIG_FILE = path.join(ZCODE_V2_DIR, 'config.json');
 
-// ---- Windows: ZCode 客户端安装目录候选（按优先级排列，首个存在的将被采用）----
-// 当前机器实测：C:\Program Files\ZCode\ZCode.exe
+// ---- Windows: каталоги установки клиента ZCode (по приоритету; первый существующий будет выбран) ----
+// Измерено на текущей машине: C:\Program Files\ZCode\ZCode.exe
 const PROGRAM_FILES = process.env.ProgramFiles || 'C:\\Program Files';
 const PROGRAM_FILES_X86 = process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)';
 const LOCAL_APPDATA = process.env.LOCALAPPDATA || path.join(HOME, 'AppData', 'Local');
@@ -40,30 +40,30 @@ const ZCODE_EXE_CANDIDATES_WIN = [
   path.join(APPDATA, '..', 'Local', 'Programs', 'ZCode', 'ZCode.exe'),
   'D:\\Program Files\\ZCode\\ZCode.exe',
 ];
-// 对外保留旧名字（兼容外部引用）
+// Старое имя сохранено для совместимости внешних ссылок
 const ZCODE_EXE_CANDIDATES = ZCODE_EXE_CANDIDATES_WIN;
 
-// ---- Linux: ZCode 客户端可执行文件候选目录 ----
-// AppImage 通常装在 ~/.local/opt/zcode/ 下；同时扫描 ~/Applications、~/.local/bin 等
+// ---- Linux: каталоги-кандидаты исполняемого файла клиента ZCode ----
+// AppImage обычно ставится в ~/.local/opt/zcode/; также сканируем ~/Applications, ~/.local/bin и т.п.
 const LINUX_APPIMAGE_DIRS = [
   path.join(HOME, '.local', 'opt', 'zcode'),
   path.join(HOME, 'Applications'),
   path.join(HOME, '.local', 'bin'),
 ];
 
-// 账号快照存储目录（放在本工具目录下，避免污染 v2）
+// Каталог хранения снимков аккаунтов (в каталоге этого инструмента, чтобы не засорять v2)
 const STORE_DIR = path.join(__dirname, '..', 'accounts');
 
 /**
- * 去掉 .desktop Exec 行里的占位符字段：%U %u %F %f %i %c %k %d %D %n %N %v %m 等。
- * 同时处理被引号包裹的占位符，如 "%U"。仅保留真正的可执行命令与参数。
+ * Убирает поля-плейсхолдеры из строки Exec .desktop-файла: %U %u %F %f %i %c %k %d %D %n %N %v %m и т.д.
+ * Также обрабатывает плейсхолдеры в кавычках, например "%U". Оставляет только настоящую команду и аргументы.
  * @param {string} execLine
  * @returns {string}
  */
 function stripDesktopPlaceholders(execLine) {
   if (!execLine) return '';
-  // 先按字段切分，逐字段判断：纯占位符字段丢弃，其余保留
-  // 简单 tokenizer：尊重双引号
+  // Сначала режем на поля и проверяем каждое: «чистый плейсхолдер» отбрасываем, остальное оставляем
+  // Простой токенизатор: учитывает двойные кавычки
   const tokens = [];
   let cur = '';
   let inQ = false;
@@ -83,7 +83,7 @@ function stripDesktopPlaceholders(execLine) {
 }
 
 /**
- * 解析 .desktop 文件的 Exec 行，返回 { cmd, args, raw }。
+ * Разбирает строку Exec из .desktop-файла, возвращает { cmd, args, raw }.
  * @param {string} desktopPath
  * @returns {{cmd:string, args:string[], raw:string}|null}
  */
@@ -96,13 +96,13 @@ function parseDesktopExec(desktopPath) {
     for (const line of lines) {
       const m = line.match(/^\s*Exec\s*=\s*(.*)$/);
       if (m) { execRaw = m[1].trim(); break; }
-      // 进入其它 section 后停止（Exec 只在 [Desktop Entry] 有效）
+      // Останавливаемся после перехода в другую секцию (Exec действует только в [Desktop Entry])
       if (/^\[/.test(line) && line.trim() !== '[Desktop Entry]') inDesktop = false;
     }
     if (!execRaw) return null;
     const cleaned = stripDesktopPlaceholders(execRaw);
     if (!cleaned) return null;
-    // 再次按引号/空格切分，得到 cmd + args
+    // Повторно режем по кавычкам/пробелам — получаем cmd + args
     const parts = [];
     let cur = '';
     let inQ = false;
@@ -121,7 +121,7 @@ function parseDesktopExec(desktopPath) {
 }
 
 /**
- * 在指定目录查找最新的 ZCode AppImage（按文件名版本号排序，取最大）。
+ * Ищет новейший ZCode AppImage в указанном каталоге (сортировка по версии в имени файла, берётся наибольший).
  * @param {string} dir
  * @returns {string|null}
  */
@@ -130,7 +130,7 @@ function findAppImageInDir(dir) {
     if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) return null;
     const files = fs.readdirSync(dir).filter((f) => /ZCode.*linux.*x64\.AppImage$/i.test(f));
     if (!files.length) return null;
-    files.sort(); // 字典序：3.1.1 > 3.1.0
+    files.sort(); // лексикографически: 3.1.1 > 3.1.0
     return path.join(dir, files[files.length - 1]);
   } catch (_) {
     return null;
@@ -138,21 +138,21 @@ function findAppImageInDir(dir) {
 }
 
 /**
- * Linux: 在常见位置搜索 ZCode 可执行文件/AppImage。
- * 优先级：
- *   1) process.env.ZCODE_BIN（用户显式指定）
- *   2) ~/.local/share/applications/*.desktop 的 Exec=
- *   3) ~/.local/opt/zcode 等目录下的最新 AppImage
- *   4) PATH 上的 zcode / ZCode（注意：可能是 AppImage 临时挂载点，作为最后兜底）
+ * Linux: ищет исполняемый файл/AppImage ZCode в стандартных расположениях.
+ * Приоритет:
+ *   1) process.env.ZCODE_BIN (явно указан пользователем)
+ *   2) Exec= из ~/.local/share/applications/*.desktop
+ *   3) новейший AppImage в каталогах ~/.local/opt/zcode и др.
+ *   4) zcode / ZCode в PATH (внимание: может быть временной точкой монтирования AppImage — как последний запасной вариант)
  * @returns {{cmd:string, args:string[], via:string}|null}
  */
 function findZCodeLinux() {
-  // 1) 环境变量
+  // 1) Переменная окружения
   if (process.env.ZCODE_BIN && fs.existsSync(process.env.ZCODE_BIN)) {
     return { cmd: process.env.ZCODE_BIN, args: [], via: 'ZCODE_BIN' };
   }
 
-  // 2) .desktop 文件（多个位置，按优先级）
+  // 2) .desktop-файлы (несколько расположений, по приоритету)
   const desktopDirs = [
     path.join(HOME, '.local', 'share', 'applications'),
     '/usr/share/applications',
@@ -171,18 +171,18 @@ function findZCodeLinux() {
     } catch (_) {}
   }
 
-  // 3) AppImage 目录
+  // 3) Каталоги с AppImage
   for (const d of LINUX_APPIMAGE_DIRS) {
     const ai = findAppImageInDir(d);
     if (ai) return { cmd: ai, args: [], via: `appimage:${d}` };
   }
 
-  // 4) PATH 兜底（which/where）
+  // 4) Запасной вариант через PATH (which/where)
   try {
     const cmd = IS_WIN ? 'where ZCode 2>nul & where zcode 2>nul' : 'command -v ZCode; command -v zcode';
     const out = execSync(cmd, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
     const line = out.split(/\r?\n/).map((s) => s.trim()).find(Boolean);
-    // 跳过 AppImage 临时挂载点（/tmp/.mount_*），它们不稳定
+    // Пропускаем временные точки монтирования AppImage (/tmp/.mount_*) — они нестабильны
     if (line && !/\/tmp\/\.mount_/.test(line) && fs.existsSync(line)) {
       return { cmd: line, args: [], via: 'PATH' };
     }
@@ -192,9 +192,9 @@ function findZCodeLinux() {
 }
 
 /**
- * 找到 ZCode 客户端的实际路径（跨平台）。
- * Windows 返回 exe 路径字符串；Linux 返回 AppImage/可执行文件路径字符串。
- * 需要完整命令（含参数）时用 findZCodeLaunch()。
+ * Находит фактический путь к клиенту ZCode (кроссплатформенно).
+ * На Windows возвращает строку-путь к exe; на Linux — путь к AppImage/исполняемому файлу.
+ * Для полной команды (с аргументами) используйте findZCodeLaunch().
  */
 function findZCodeExe() {
   if (IS_WIN) {
@@ -210,10 +210,10 @@ function findZCodeExe() {
 }
 
 /**
- * 返回启动 ZCode 所需的完整命令信息（含参数）。
+ * Возвращает полную информацию о команде запуска ZCode (с аргументами).
  * Windows: { cmd: '<exe>', args: [], via: 'win' }
- * Linux:   { cmd, args, via } 或 null
- * 用于 launch / 状态展示。不存在则返回 null。
+ * Linux:   { cmd, args, via } или null
+ * Используется для launch / отображения статуса. Если нет — возвращает null.
  */
 function findZCodeLaunch() {
   if (IS_WIN) {
@@ -234,7 +234,7 @@ module.exports = {
   STORE_DIR,
   findZCodeExe,
   findZCodeLaunch,
-  // 导出供测试/调试
+  // экспортировано для тестов/отладки
   stripDesktopPlaceholders,
   parseDesktopExec,
 };

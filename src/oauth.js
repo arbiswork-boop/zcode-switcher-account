@@ -1,15 +1,15 @@
 'use strict';
 /**
- * ZCode OAuth 凭据写盘 + 账号快照
+ * Запись учётных данных ZCode OAuth на диск + снимок аккаунта
  *
- * 流程（CLI OAuth + 系统浏览器）：
- *   1. oauthCli.ZaiAuthFlow.poll() 在用户登录后拿到 {token, zaiAccessToken, refreshToken, user}
- *      （token 是 CLI OAuth 返回的 zcode JWT，自带 billing 查询权限）
- *   2. finishLogin(tokenSet) → writeOAuthCredentials 加密写盘
- *   3. manager.capture() 做账号快照
+ * Поток (CLI OAuth + системный браузер):
+ *   1. oauthCli.ZaiAuthFlow.poll() после входа пользователя возвращает {token, zaiAccessToken, refreshToken, user}
+ *      (token — zcode JWT из CLI OAuth, уже содержит права на запрос биллинга)
+ *   2. finishLogin(tokenSet) → writeOAuthCredentials зашифрованно пишет на диск
+ *   3. manager.capture() делает снимок аккаунта
  *
- * 本模块不负责登录 URL 生成 / 网络换 token（那些在 oauthCli.js）。
- * 这里只保留：把换好的 token 集合安全地写入 ZCode 登录态文件 + 工具函数。
+ * Этот модуль НЕ отвечает за генерацию URL входа / сетевой обмен на token (это в oauthCli.js).
+ * Здесь только: безопасная запись полученного набора token в файлы логина ZCode + вспомогательные функции.
  */
 const fs = require('fs');
 const path = require('path');
@@ -18,42 +18,43 @@ const { encrypt } = require('./zcodeCrypto');
 const { extractFingerprint } = require('./fingerprint');
 const manager = require('./manager');
 
-// ===== Z.ai provider 配置（写盘字段用）=====
-// 与 oauthBrowser.OAUTH 保持一致；bigmodel 入口已移除（新流程仅 zai）
+// ===== Конфигурация Z.ai provider (для полей при записи на диск) =====
+// Совпадает с oauthBrowser.OAUTH; вход bigmodel удалён (в новом потоке только zai)
 const PROVIDER = {
   id: 'zai',
   providerIds: ['builtin:zai-start-plan', 'builtin:zai-coding-plan', 'builtin:zai'],
 };
 
 /**
- * 把 oauthBrowser 换好的 token 集合写入 ZCode 登录态文件，然后捕获账号快照。
+ * Записывает набор token (из oauthBrowser) в файлы логина ZCode, затем делает снимок аккаунта.
  *
  * @param {object} opts
- * @param {object} opts.tokenSet - oauthBrowser.exchangeToken() 的返回
- * @param {string} opts.tokenSet.token - zcode JWT（必填）
+ * @param {object} opts.tokenSet - возврат oauthBrowser.exchangeToken()
+ * @param {string} opts.tokenSet.token - zcode JWT (обязателен)
  * @param {string} [opts.tokenSet.zaiAccessToken] - zai oauth access_token
  * @param {string} [opts.tokenSet.refreshToken] - zai refresh_token
- * @param {object} [opts.tokenSet.user] - 用户信息（email/name/avatar...）
- * @param {string} [opts.label] - 账号自定义名称（空则用邮箱）
+ * @param {object} [opts.tokenSet.user] - данные пользователя (email/name/avatar...)
+ * @param {string} [opts.label] - пользовательское имя аккаунта (если пусто — берётся email)
  * @param {string} [opts.note='']
  * @param {boolean} [opts.overwrite=true]
  */
 async function finishLogin({ tokenSet, label, note = '', overwrite = true } = {}) {
-  if (!tokenSet || !tokenSet.token) throw new Error('缺少 token（zcode JWT）');
+  if (!tokenSet || !tokenSet.token) throw new Error('Отсутствует token (zcode JWT)');
 
   const userInfo = normalizeUserInfo(tokenSet.user || {});
 
-  // 保留原登录态内容（写盘前快照到内存），capture 后恢复 —— 确保新增账号不影响当前登录账号
+  // Сохраняем прежнее содержимое логина (снимок в память перед записью), восстановим после capture —
+  // чтобы добавление аккаунта не затрагивало текущий логин
   const prevCredentials = fs.existsSync(CREDENTIALS_FILE) ? fs.readFileSync(CREDENTIALS_FILE, 'utf8') : null;
   const prevConfig = fs.existsSync(CONFIG_FILE) ? fs.readFileSync(CONFIG_FILE, 'utf8') : null;
 
-  // 写入新账号 token（capture 快照需要读到 v2 目录的最新登录态）
+  // Пишем token нового аккаунта (capture-у нужно прочитать актуальный логин из каталога v2)
   writeOAuthCredentials(tokenSet, userInfo);
 
   const captured = manager.capture({ label, note, overwrite });
 
-  // 恢复原登录态：把 v2 目录的 credentials/config 写回 capture 之前的内容
-  // 这样 ZCode 客户端与工具前端读取的"当前账号"都保持不变（新增账号不切换）
+  // Восстанавливаем прежний логин: возвращаем в каталог v2 credentials/config к содержимому до capture
+  // Так клиент ZCode и фронтенд инструмента продолжат видеть "текущий аккаунт" прежним (добавление не переключает)
   if (prevCredentials !== null) fs.writeFileSync(CREDENTIALS_FILE, prevCredentials, 'utf8');
   if (prevConfig !== null) fs.writeFileSync(CONFIG_FILE, prevConfig, 'utf8');
 
@@ -67,17 +68,17 @@ async function finishLogin({ tokenSet, label, note = '', overwrite = true } = {}
 }
 
 /**
- * 把 token 集合加密写入 credentials.json + config.json。
+ * Зашифрованно записывает набор token в credentials.json + config.json.
  *
- * 写盘字段（与 ZCode 客户端真实结构一致）：
+ * Поля при записи (совпадают с реальной структурой клиента ZCode):
  *   credentials.json:
  *     oauth:active_provider          = enc(zai)
  *     oauth:zai:access_token         = enc(zaiAccessToken)
  *     oauth:zai:refresh_token        = enc(refreshToken)
  *     oauth:zai:user_info            = enc(user JSON)
- *     zcodejwttoken                  = enc(token)            ← 调 API 用的 JWT
+ *     zcodejwttoken                  = enc(token)            ← JWT для вызова API
  *   config.json:
- *     provider[builtin:zai-*].options.apiKey = token(明文 JWT，含 user_id)
+ *     provider[builtin:zai-*].options.apiKey = token(открытый JWT, содержит user_id)
  */
 function writeOAuthCredentials(tokenSet, userInfo = {}) {
   backupCurrentLoginState('oauth');
@@ -85,7 +86,7 @@ function writeOAuthCredentials(tokenSet, userInfo = {}) {
   const credentials = readJsonIfExists(CREDENTIALS_FILE, {});
   const config = readJsonIfExists(CONFIG_FILE, {});
 
-  const zcodeJwtToken = tokenSet.token;          // 调 API 的 JWT
+  const zcodeJwtToken = tokenSet.token;          // JWT для вызова API
   const accessToken = tokenSet.zaiAccessToken;    // zai oauth access_token
   const refreshToken = tokenSet.refreshToken;
 
@@ -105,7 +106,7 @@ function writeOAuthCredentials(tokenSet, userInfo = {}) {
 }
 
 /**
- * 把 zai 的 apiKey(JWT) 写到 config.json 各 zai provider 槽位，并禁用其它 provider。
+ * Записывает apiKey(JWT) zai в слоты всех zai-provider в config.json и отключает остальные provider.
  */
 function updateConfigProviders(config, provider, apiKey) {
   for (const id of provider.providerIds) {
@@ -120,9 +121,9 @@ function updateConfigProviders(config, provider, apiKey) {
   }
 }
 
-// ===== 工具函数 =====
+// ===== Вспомогательные функции =====
 
-/** 归一化 oauthBrowser 返回的 user 对象为标准 userInfo */
+/** Приводит объект user из oauthBrowser к стандартному userInfo */
 function normalizeUserInfo(user) {
   const u = user || {};
   return {
@@ -146,7 +147,7 @@ function readJsonIfExists(filePath, fallback) {
     if (!fs.existsSync(filePath)) return fallback;
     return JSON.parse(fs.readFileSync(filePath, 'utf8'));
   } catch (e) {
-    throw new Error('读取 JSON 失败 ' + filePath + ': ' + e.message);
+    throw new Error('Не удалось прочитать JSON ' + filePath + ': ' + e.message);
   }
 }
 

@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { UserPlus, Loader2 } from 'lucide-react';
 
 /**
- * 捕获新账号弹窗
+ * Модальное окно сохранения текущего аккаунта
  */
 export default function CaptureModal({ onClose, onConfirm, busy, defaultName }) {
   const [name, setName] = useState(defaultName || '');
@@ -25,15 +25,15 @@ export default function CaptureModal({ onClose, onConfirm, busy, defaultName }) 
       <div className="modal" onClick={(e) => e.stopPropagation()}>
         <h2>
           <UserPlus size={18} />
-          捕获当前账号
+          Сохранить текущий аккаунт
         </h2>
         <p>
-          把 ZCode 当前登录的账号存为一个快照，之后可一键切换回来，无需重新登录。
+          Сохранить текущий логин ZCode как снимок — потом можно будет переключиться обратно в один клик, без повторного входа.
         </p>
         <input
           ref={inputRef}
           className="modal-input"
-          placeholder="给这个账号起个名字（如：主账号）"
+          placeholder="Придумайте имя для аккаунта (например: основной)"
           value={name}
           onChange={(e) => setName(e.target.value)}
           onKeyDown={handleKey}
@@ -41,11 +41,11 @@ export default function CaptureModal({ onClose, onConfirm, busy, defaultName }) 
         />
         <div className="modal-actions">
           <button className="btn" onClick={onClose} disabled={busy}>
-            取消
+            Отмена
           </button>
           <button className="btn btn-primary" onClick={submit} disabled={busy}>
             {busy ? <Loader2 size={15} className="spin" /> : <UserPlus size={15} />}
-            捕获
+            Сохранить
           </button>
         </div>
       </div>
