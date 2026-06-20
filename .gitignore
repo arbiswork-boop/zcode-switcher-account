@@ -1,21 +1,45 @@
-# 账号快照（含登录态/token，敏感，勿提交）
+# ============================================================
+# zcode-account-switcher — .gitignore
+# ============================================================
+
+# --- Секреты и учётные данные (НЕ КОМИТИТЬ) ---
+# Файлы с токенами, паролями, email-адресами
+credentials.json
+config.json
+
+# Переменные окружения (кроме примера)
+.env
+.env.*
+!.env.example
+
+# Учётные записи (снимки сессий, токены — чувствительно)
 accounts/
 .last/
 
-# OAuth 浏览器登录态（含 cookie/session，敏感）
+# Профиль браузера OAuth (cookies, sessions — чувствительно)
 browser_profile/
 
-# Node
+# --- Node.js ---
 node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
 
-# 日志
+# --- Логи ---
 *.log
 desktop/err.txt
 
-# 构建产物
+# --- Сборочные артефакты ---
 desktop/dist-renderer/
+*.snap.json
 
-# 本地开发/抓包临时文件
+# --- Операционные системы ---
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# --- Локальная разработка и временные файлы ---
 *.har
 .codex/
 .zcode/
