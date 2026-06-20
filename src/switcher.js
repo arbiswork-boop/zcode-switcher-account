@@ -1,6 +1,6 @@
 'use strict';
 /**
- * 切换核心：进程检测 / 备份当前 / 替换登录态 / 回滚
+ * 切换核心：进程检测 / 备份当前 / 替换登录态 / 回滚（跨平台：Windows + Linux）
  *
  * 安全策略：
  *   1. 切换前必须关闭 ZCode（运行中改 credentials.json/config.json 不可靠，且客户端会回写）
@@ -10,54 +10,186 @@
 const fs = require('fs');
 const path = require('path');
 const { exec, execSync } = require('child_process');
-const { CREDENTIALS_FILE, CONFIG_FILE, findZCodeExe } = require('./paths');
+const { CREDENTIALS_FILE, CONFIG_FILE, findZCodeExe, findZCodeLaunch } = require('./paths');
+
+const IS_WIN = process.platform === 'win32';
 
 const BACKUP_DIR = path.join(__dirname, '..', '.last'); // 上次切换前的登录态（回滚用）
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /**
+ * Windows: ZCode 主进程的 IMAGENAME（tasklist 用）
+ */
+const WIN_IMAGENAME = 'ZCode.exe';
+
+/** 把字符串转义为 pgrep -f 的固定字符串正则（消除正则元字符干扰） */
+function escapeRegex(s) {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+// ============================================================================
+// 进程检测（跨平台）
+// ============================================================================
+
+/**
  * 检测 ZCode 是否在运行
+ *
+ * Windows: tasklist /FI IMAGENAME eq ZCode.exe
+ * Linux:   精确 comm == ZCode，或命令行含 AppImage 路径；
+ *          不用宽泛的 grep 'zcode'（会误匹配 zcode-cli、zcode-host、本工具）
  */
 function isZCodeRunning() {
+  if (IS_WIN) {
+    try {
+      const out = execSync('tasklist /FI "IMAGENAME eq ' + WIN_IMAGENAME + '" /NH /FO CSV', {
+        encoding: 'utf8',
+        windowsHide: true,
+      });
+      return new RegExp('"' + WIN_IMAGENAME + '"', 'i').test(out);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  // Linux
   try {
-    const out = execSync('tasklist /FI "IMAGENAME eq ZCode.exe" /NH /FO CSV', {
-      encoding: 'utf8',
-      windowsHide: true,
-    });
-    return /"ZCode\.exe"/i.test(out);
+    // 1) 精确 comm == ZCode
+    try {
+      execSync('pgrep -x ZCode', { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+      return true;
+    } catch (_) {}
+
+    // 2) AppImage 文件路径出现在命令行里
+    const launch = findZCodeLaunch();
+    if (launch && launch.cmd) {
+      const pat = escapeRegex(launch.cmd);
+      try {
+        execSync('pgrep -f ' + JSON.stringify(pat), { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+        return true;
+      } catch (_) {}
+    }
+    return false;
   } catch (_) {
     return false;
   }
 }
 
 /**
+ * Linux：收集 ZCode 主进程 PID（comm==ZCode + 命令行含 AppImage 路径），去重。
+ * 不收集 zcode-cli / zcode-host / crashpad 等子进程（它们会随主进程退出）。
+ * @returns {number[]}
+ */
+function collectZCodePids() {
+  const pidSet = new Set();
+
+  // 1) 精确 comm == ZCode
+  try {
+    const out = execSync('pgrep -x ZCode', { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+    for (const line of out.split(/\r?\n/)) {
+      const n = parseInt(line.trim(), 10);
+      if (n > 0) pidSet.add(n);
+    }
+  } catch (_) {}
+
+  // 2) AppImage 文件路径在命令行里的进程（真正的 Electron 主进程入口）
+  const launch = findZCodeLaunch();
+  if (launch && launch.cmd) {
+    try {
+      const pat = escapeRegex(launch.cmd);
+      const out = execSync('pgrep -f ' + JSON.stringify(pat), { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+      for (const line of out.split(/\r?\n/)) {
+        const n = parseInt(line.trim(), 10);
+        if (n > 0 && n !== process.pid) pidSet.add(n);
+      }
+    } catch (_) {}
+  }
+
+  return Array.from(pidSet);
+}
+
+/**
  * 关闭 ZCode（所有进程）。等待最多 waitMs。
+ *
+ * Windows: taskkill /F /IM ZCode.exe
+ * Linux:   先 SIGTERM，等待优雅退出；超时未退再 SIGKILL。
+ *          只针对 ZCode 主进程（comm==ZCode / AppImage 路径），不杀宽泛的 'zcode' grep。
  */
 async function killZCode({ waitMs = 8000 } = {}) {
   if (!isZCodeRunning()) return true;
-  try {
-    execSync('taskkill /F /IM ZCode.exe', { encoding: 'utf8', windowsHide: true, stdio: 'ignore' });
-  } catch (_) {
-    // 即使 taskkill 失败也继续等
+
+  if (IS_WIN) {
+    try {
+      execSync('taskkill /F /IM ' + WIN_IMAGENAME, { encoding: 'utf8', windowsHide: true, stdio: 'ignore' });
+    } catch (_) {
+      // 即使 taskkill 失败也继续等
+    }
+    const deadline = Date.now() + waitMs;
+    while (Date.now() < deadline) {
+      if (!isZCodeRunning()) return true;
+      await sleep(400);
+    }
+    return !isZCodeRunning();
+  }
+
+  // Linux：收集目标 PID，逐一发信号
+  const pids = collectZCodePids();
+  if (!pids.length) return !isZCodeRunning();
+
+  // SIGTERM 优雅退出
+  for (const pid of pids) {
+    try { process.kill(pid, 'SIGTERM'); } catch (_) {}
   }
   const deadline = Date.now() + waitMs;
   while (Date.now() < deadline) {
     if (!isZCodeRunning()) return true;
     await sleep(400);
   }
+  // 仍未退出 → SIGKILL
+  for (const pid of collectZCodePids()) {
+    try { process.kill(pid, 'SIGKILL'); } catch (_) {}
+  }
+  await sleep(500);
   return !isZCodeRunning();
 }
 
 /**
  * 启动 ZCode
+ *
+ * Windows: 直接 exec exe，detached
+ * Linux:   用检测到的 AppImage/可执行文件 + 参数，spawn detached，不阻塞；
+ *          DISPLAY/WAYLAND 由调用环境继承。
  */
 function launchZCode() {
-  const exe = findZCodeExe();
-  if (!exe) throw new Error('找不到 ZCode.exe，请确认安装路径（paths.js 里 ZCODE_INSTALL_DIR）');
-  // detached + 独立 stdio，避免阻塞本工具退出
+  if (IS_WIN) {
+    const exe = findZCodeExe();
+    if (!exe) throw new Error('找不到 ZCode.exe，请确认安装路径（paths.js 里 ZCODE_EXE_CANDIDATES_WIN），或设置 ZCODE_BIN');
+    try {
+      exec('"' + exe + '"', { windowsHide: false, detached: true, stdio: 'ignore' }).unref();
+      return true;
+    } catch (e) {
+      throw new Error('启动 ZCode 失败: ' + e.message);
+    }
+  }
+
+  // Linux
+  const launch = findZCodeLaunch();
+  if (!launch || !launch.cmd) {
+    throw new Error(
+      '找不到 ZCode 可执行文件。请：\n' +
+      '  1) 设置环境变量 ZCODE_BIN 指向 AppImage，或\n' +
+      '  2) 确保 ~/.local/opt/zcode/*.AppImage 或 ~/.local/share/applications/zcode.desktop 存在。\n' +
+      '可改用 `use <id> --no-restart` 切换后手动启动 ZCode。'
+    );
+  }
+  const { spawn } = require('child_process');
   try {
-    exec(`"${exe}"`, { windowsHide: false, detached: true, stdio: 'ignore' }).unref();
+    const child = spawn(launch.cmd, launch.args || [], {
+      detached: true,
+      stdio: 'ignore',
+      env: process.env,
+    });
+    child.unref();
     return true;
   } catch (e) {
     throw new Error('启动 ZCode 失败: ' + e.message);
@@ -180,5 +312,6 @@ module.exports = {
   switchTo,
   rollback,
   hasLastBackup,
+  collectZCodePids,
   BACKUP_DIR,
 };
